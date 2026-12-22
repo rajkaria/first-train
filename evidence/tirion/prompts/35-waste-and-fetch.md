@@ -1,0 +1,7 @@
+Read AGENTS.md, src/train/{ask-again,verify,publish}.ts, src/repair/repair-pair.ts, src/sonar/gate.ts, src/report/view.ts, src/git/repo.ts and their tests.
+
+1. `isEmptyOnTop` looks at a commit that may exist only on GitHub (a run on another machine, or a fresh clone). Then git does not know it, the answer is "no", and `publishBranch` throws. Fetch that branch from our repo first when the commit is missing locally. Test with a real bare remote and a fresh clone.
+2. Money wasted tonight: pair 1819+1864 was repaired a second time, because the gate counted copied lines in variant.test.ts and variantAsync.test.ts. Tirion had not touched these files, they come unchanged from the pull requests, so a second repair cannot help. If the checks are green and every gate issue is in a file that the repair did not write (the files with conflicts, `files` of the attempt), make no second attempt. The pair goes to a person with: "The repair works and all checks pass. SonarQube counts 13.0% copied lines in files the pull requests brought, the limit is 3%." Blame one pull request only as now, if it fails alone. If the issues are partly in a repaired file, a second attempt is right, and the feedback names only those files.
+3. `correctionLine` can get very long with 40 seats. Name at most two corrections, then "Code made 5 more corrections."
+
+Functions under cognitive complexity 15. Finish with `npm run check` and `node dist/cli.js drill`. Work quickly: code first, then tests.

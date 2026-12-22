@@ -1,0 +1,16 @@
+{
+  "task": "35-waste-and-fetch",
+  "model": "deepseek-flash",
+  "exit": 1,
+  "startedAt": "2026-12-22T16:34:59.969Z",
+  "seconds": 386,
+  "usd": 0.035076,
+  "inputTokens": 2848426,
+  "outputTokens": 25316,
+  "tools": {
+    "calls": 46,
+    "successes": 40,
+    "errors": 4,
+    "denials": 0
+  }
+}

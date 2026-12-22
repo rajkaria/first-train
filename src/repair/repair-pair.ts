@@ -12,7 +12,7 @@ import { pairBranch, type Car } from '../train/couple.js';
 import { prove, failingGateIssues, gateNoAnswer, type Proof } from '../train/verify.js';
 import { SONAR_NO_ANSWER } from '../train/ask-again.js';
 import { blameCars, formatIssue, type BlamedCar } from '../train/blame.js';
-import { duplicationLimit, gateBlameIssues, type GateIssue } from '../sonar/gate.js';
+import { duplicationLimit, gateBlameIssues, type Gate, type GateIssue } from '../sonar/gate.js';
 import type { CommitChecks } from '../train/checks.js';
 import { replaceSideNames, shortHash } from '../util/text.js';
 import { openClash, readBlob, type ClashCase, type ClashFile, type Side } from './clash.js';
@@ -183,6 +183,48 @@ function gateDetail(reason: string): string {
   return reason.startsWith(prefix) ? reason.slice(prefix.length) : reason;
 }
 
+function hasCopiedLines(issue: GateIssue): boolean {
+  return issue.rule !== 'duplication' || (issue.duplicatedLines ?? 0) > 0;
+}
+
+function gateFeedback(gate: Gate, issues: readonly GateIssue[]): string {
+  const lines = issues.map(formatIssue).slice(0, 20);
+  return [gate.reason, ...lines].filter((line) => line !== '').join('\n');
+}
+
+function percentText(value: string): string {
+  return value.endsWith('%') ? value : `${value}%`;
+}
+
+function repairWorksReason(gate: Gate): string {
+  const lead = 'The repair works and all checks pass.';
+  const failure = gate.failed.find((item) => item.metric.includes('duplicated_lines_density'));
+  if (failure === undefined) return `${lead} SonarQube failed the gate: ${gateDetail(gate.reason)}`;
+  return `${lead} SonarQube counts ${percentText(failure.actual)} copied lines in files the pull requests brought, the limit is ${percentText(failure.limit)}.`;
+}
+
+async function blameFailingCar(
+  ctx: Context,
+  id: string,
+  clash: ClashCase,
+  gate: Gate,
+  issues: readonly GateIssue[],
+): Promise<{ pull: number; reason: string } | null> {
+  const limit = duplicationLimit(gate.failed) ?? undefined;
+  const blamed = await blameCars(ctx.git, {
+    baseSha: clash.baseSha,
+    cars: pairCars(clash),
+    issues,
+    ...(limit === undefined ? {} : { limit }),
+  });
+  const owner = pairOwner(blamed.cars);
+  if (owner === null || !owner.failsAlone) return null;
+  const pull = owner.car.numbers[0]!;
+  const reason = `${pull} does not pass the quality gate by itself: ${gateDetail(gate.reason)}`;
+  ctx.ledger.write('gate.blamed', { id, pullRequest: pull, reason });
+  return { pull, reason };
+}
+
 function refused(proof: Proof, feedback: string): Accepted {
   return {
     outcome: 'refused',
@@ -204,35 +246,31 @@ async function gateOnlyRefusal(
   const gate = proof.gate!;
   const issues = await issuesForGate(ctx, proof.pull);
   const changed = await repairedFiles(ctx, clash, tree);
-  const active = issues.filter((issue) => issue.rule !== 'duplication' || (issue.duplicatedLines ?? 0) > 0);
+  const active = issues.filter(hasCopiedLines);
   const inRepaired = active.filter((issue) => changed.includes(issue.file));
-  const lines = active.map(formatIssue).slice(0, 20);
   if (active.length === 0 || inRepaired.length > 0) {
-    return refused(proof, [gate.reason, ...lines].filter((line) => line !== '').join('\n'));
+    return refused(proof, gateFeedback(gate, inRepaired.length > 0 ? inRepaired : active));
   }
-  const limit = duplicationLimit(gate.failed) ?? undefined;
-  const blamed = await blameCars(ctx.git, {
-    baseSha: clash.baseSha,
-    cars: pairCars(clash),
-    issues,
-    ...(limit === undefined ? {} : { limit }),
-  });
-  const owner = pairOwner(blamed.cars);
-  if (owner === null) {
-    return refused(proof, [gate.reason, ...lines].filter((line) => line !== '').join('\n'));
+  const blamed = await blameFailingCar(ctx, id, clash, gate, issues);
+  if (blamed === null) {
+    return {
+      outcome: 'needs-person',
+      retryable: false,
+      reason: repairWorksReason(gate),
+      proof,
+      car: null,
+      feedback: '',
+    };
   }
-  const pull = owner.car.numbers[0]!;
-  const reason = `${pull} does not pass the quality gate by itself: ${gateDetail(gate.reason)}`;
-  ctx.ledger.write('gate.blamed', { id, pullRequest: pull, reason });
   return {
     outcome: 'needs-person',
     retryable: false,
-    reason,
+    reason: blamed.reason,
     proof,
     car: null,
     feedback: '',
-    gateBlame: pull,
-    gateBlameFails: owner.failsAlone,
+    gateBlame: blamed.pull,
+    gateBlameFails: true,
   };
 }
 

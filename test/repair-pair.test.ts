@@ -220,6 +220,7 @@ function gateFetch(pushed: { sha: string }, wrongSha = false): typeof fetch {
 function failedGateFetch(
   pushed: { sha: string },
   files: { path: string; duplicated: number; newLines: number }[],
+  actual = '49.5',
 ): typeof fetch {
   return (async (input: string | URL | Request) => {
     const url = String(input);
@@ -247,7 +248,7 @@ function failedGateFetch(
               {
                 metricKey: 'new_duplicated_lines_density',
                 status: 'ERROR',
-                actualValue: '49.5',
+                actualValue: actual,
                 errorThreshold: '3',
               },
             ],
@@ -767,6 +768,55 @@ describe('repairPair', () => {
     const verdict = memory.get(gateKey(clash.a.sha));
     expect(verdict?.kind).toBe('gate');
     expect(String(verdict?.facts.reason)).toContain('does not pass the quality gate by itself');
+  });
+
+  it('sends copied lines in pull request files to a person without a second attempt', async () => {
+    const clash = await contentClash();
+    const mender = makeMender(() => ({ outcome: 'edited', write: goodWrite }));
+    const { ctx } = await buildContext(clash, {
+      mend: mender,
+      makeGateFetch: (pushed) =>
+        failedGateFetch(pushed, [{ path: 'test/a.test.ts', duplicated: 1, newLines: 200 }], '13.0'),
+    });
+    const result = await repairPair(ctx, {
+      baseSha: clash.baseSha,
+      baseChecks: passedBaseChecks(clash.baseSha),
+      a: clash.a,
+      b: clash.b,
+    });
+
+    expect(result.outcome).toBe('needs-person');
+    expect(result.reason).toBe(
+      'The repair works and all checks pass. SonarQube counts 13.0% copied lines in files the pull requests brought, the limit is 3%.',
+    );
+    expect(result.gateBlame).toBeUndefined();
+    expect(mender.calls()).toBe(1);
+    expect(ctx.ledger.entries().filter((entry) => entry.kind === 'gate.blamed')).toHaveLength(0);
+  });
+
+  it('retries with feedback naming only the repaired files', async () => {
+    const clash = await contentClash();
+    const mender = makeMender(() => ({ outcome: 'edited', write: goodWrite }));
+    const { ctx } = await buildContext(clash, {
+      mend: mender,
+      makeGateFetch: (pushed) =>
+        failedGateFetch(pushed, [
+          { path: 'f.txt', duplicated: 99, newLines: 200 },
+          { path: 'test/a.test.ts', duplicated: 99, newLines: 200 },
+        ]),
+    });
+    const result = await repairPair(ctx, {
+      baseSha: clash.baseSha,
+      baseChecks: passedBaseChecks(clash.baseSha),
+      a: clash.a,
+      b: clash.b,
+    });
+
+    expect(result.outcome).toBe('needs-person');
+    expect(mender.calls()).toBe(2);
+    const refused = ctx.ledger.entries().find((entry) => entry.kind === 'repair.refused');
+    expect(String(refused?.detail)).toContain('f.txt');
+    expect(String(refused?.detail)).not.toContain('test/a.test.ts');
   });
 
   it('stops when the second attempt makes the same tree and keeps the gate detail', async () => {

@@ -739,4 +739,23 @@ describe('morning report', () => {
     expect(md).toContain(line);
     expect(html).toContain(line);
   });
+
+  it('names at most two corrections and counts the rest', () => {
+    const leftOut = ['1520', '1521', '1522', '1523', '1524', '1525', '1526'].map((id) => ({
+      kind: 'car',
+      id,
+      why: 'unknown-car',
+    }));
+    const entries: Entry[] = [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', { open: 0, read: 0, ready: [], clashes: [] }),
+      entry(3, '2024-01-01T22:02:00.000Z', 'agent.corrected', { role: 'dispatcher', leftOut }),
+    ];
+    const facts = readFacts(entries, { queue: 'owner/repo', repo: 'owner/repo' });
+    const md = renderMarkdown(facts, { headline: 'Report', text: 'Text.' });
+    expect(md).toContain('The Dispatcher named 1520, which is not a car in this round, so code left it out.');
+    expect(md).toContain('The Dispatcher named 1521, which is not a car in this round, so code left it out.');
+    expect(md).toContain('Code made 5 more corrections.');
+    expect(md).not.toContain('named 1522');
+  });
 });

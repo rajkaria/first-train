@@ -134,12 +134,17 @@ function correctionSentence(role: string, item: CorrectionLeftOut): string {
   return `The ${who} chose ${item.id}, so code left it out.`;
 }
 
+const MAX_NAMED_CORRECTIONS = 2;
+
 export function correctionLine(facts: Facts): string {
   const parts: string[] = [];
   for (const fact of facts.corrections) {
     for (const item of fact.leftOut) parts.push(correctionSentence(fact.role, item));
   }
-  return parts.join(' ');
+  if (parts.length <= MAX_NAMED_CORRECTIONS) return parts.join(' ');
+  const rest = parts.length - MAX_NAMED_CORRECTIONS;
+  const named = parts.slice(0, MAX_NAMED_CORRECTIONS).join(' ');
+  return `${named} Code made ${rest} more ${plural(rest, 'correction', 'corrections')}.`;
 }
 
 export function wrongItems(facts: Facts): WrongItem[] {

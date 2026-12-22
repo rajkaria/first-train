@@ -1,7 +1,7 @@
 import type { Context } from '../context.js';
 import type { Ledger } from '../ledger/ledger.js';
 import { emptyOnTop } from './probe.js';
-import { publishBranch, type PublishDeps } from './publish.js';
+import { fetchBranch, publishBranch, type PublishDeps } from './publish.js';
 
 export const ASK_AGAIN_MESSAGE = 'Ask SonarQube again. No file changed.';
 export const SONAR_NO_ANSWER = 'SonarQube did not answer.';
@@ -41,6 +41,20 @@ function writeAsked(ledger: Ledger, branch: string, old: string, next: string): 
   ledger.write('gate.asked-again', { branch, old, new: next });
 }
 
+async function commitKnown(ctx: Context, sha: string): Promise<boolean> {
+  const result = await ctx.git.git(['cat-file', '-e', `${sha}^{commit}`], { okCodes: [0, 1, 128] });
+  return result.code === 0;
+}
+
+async function ensureLocal(ctx: Context, branch: string, sha: string): Promise<void> {
+  if (await commitKnown(ctx, sha)) return;
+  try {
+    await fetchBranch(publishDeps(ctx), branch);
+  } catch {
+    return;
+  }
+}
+
 async function isEmptyOnTop(ctx: Context, candidate: string, base: string): Promise<boolean> {
   try {
     const candidateTree = await ctx.git.git(['rev-parse', `${candidate}^{tree}`]);
@@ -68,9 +82,12 @@ export async function resolveAsked(ctx: Context, branch: string, sha: string): P
   if (recorded !== null) return { sha: recorded.new, asked: true, replace: recorded.old };
   if (await isAskAgainCommit(ctx, sha)) return { sha, asked: true };
   const onBranch = await ctx.github.branchSha(ctx.config.repo, branch);
-  if (onBranch !== null && onBranch !== sha && (await isEmptyOnTop(ctx, onBranch, sha))) {
-    writeAsked(ctx.ledger, branch, sha, onBranch);
-    return { sha: onBranch, asked: true, replace: sha };
+  if (onBranch !== null && onBranch !== sha) {
+    await ensureLocal(ctx, branch, onBranch);
+    if (await isEmptyOnTop(ctx, onBranch, sha)) {
+      writeAsked(ctx.ledger, branch, sha, onBranch);
+      return { sha: onBranch, asked: true, replace: sha };
+    }
   }
   return { sha, asked: false };
 }

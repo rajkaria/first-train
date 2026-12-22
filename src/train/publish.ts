@@ -69,6 +69,18 @@ function gitAuthEnv(token: string): Record<string, string> {
   };
 }
 
+export async function fetchBranch(deps: PublishDeps, branch: string): Promise<void> {
+  guardBranch(branch);
+  const spec = `refs/heads/${branch}`;
+  try {
+    await deps.git.git(['fetch', '--no-tags', '--force', 'origin', spec]);
+  } catch {
+    await deps.git.git(['fetch', '--no-tags', '--force', guardPushUrl(deps), spec], {
+      env: gitAuthEnv(deps.token),
+    });
+  }
+}
+
 export async function publishBranch(
   deps: PublishDeps,
   input: { branch: string; sha: string; replace?: string },
