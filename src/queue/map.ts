@@ -1,5 +1,5 @@
 import { pool } from '../util/pool.js';
-import { commitMerge, testMerge } from '../git/merge.js';
+import { commitMerge, testMerge, testMerges } from '../git/merge.js';
 import type { Repo } from '../git/repo.js';
 import type { Clash } from '../types.js';
 
@@ -52,14 +52,26 @@ export async function mapClashes(input: MapInput): Promise<ClashMap> {
     }
   }
 
+  const chunks: typeof pairs[] = [];
+  for (let i = 0; i < pairs.length; i += 200) {
+    chunks.push(pairs.slice(i, i + 200));
+  }
+
   const clashes: Clash[] = [];
   let done = 0;
-  await pool(pairs, input.concurrency ?? 8, async (pair) => {
-    const result = await testMerge(repo, merged.get(pair.a)!, pair.sha);
-    if (!result.clean) {
-      clashes.push({ a: pair.a, b: pair.b, files: result.files });
+  await pool(chunks, input.concurrency ?? 4, async (chunk) => {
+    const results = await testMerges(
+      repo,
+      chunk.map((pair) => ({ ours: merged.get(pair.a)!, theirs: pair.sha })),
+    );
+    for (let i = 0; i < chunk.length; i += 1) {
+      const pair = chunk[i]!;
+      const result = results[i]!;
+      if (!result.clean) {
+        clashes.push({ a: pair.a, b: pair.b, files: result.files });
+      }
     }
-    done += 1;
+    done += chunk.length;
     input.onProgress?.(done, pairs.length);
   });
 

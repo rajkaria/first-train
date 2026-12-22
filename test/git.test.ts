@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { commitMerge, testMerge } from '../src/git/merge.js';
+import { commitMerge, testMerge, testMerges } from '../src/git/merge.js';
 import { assertSafeRef, fetchRefs, openMirror, resolveSha } from '../src/git/repo.js';
 import { makeRepo, type TestRepo } from './helpers/repo.js';
 
@@ -134,6 +134,86 @@ describe('testMerge', () => {
     await t.write('f.txt', 'base\n');
     const base = await t.commitAll('base');
     await expect(testMerge(t.repo, base, '0'.repeat(40))).rejects.toThrow();
+  });
+});
+
+describe('testMerges', () => {
+  it('matches testMerge on mixed clean and clashing pairs with spaces in names', async () => {
+    const t = await repo();
+    await t.write('shared file.txt', 'base\n');
+    await t.write('clean.txt', 'base\n');
+    await t.commitAll('base');
+    for (const name of ['p1', 'p2', 'p3', 'p4']) await t.branch(name);
+
+    await t.checkout('p1');
+    await t.write('shared file.txt', 'p1\n');
+    const p1 = await t.commitAll('p1');
+
+    await t.checkout('p2');
+    await t.write('shared file.txt', 'p2\n');
+    const p2 = await t.commitAll('p2');
+
+    await t.checkout('p3');
+    await t.write('p3 file.txt', 'p3\n');
+    const p3 = await t.commitAll('p3');
+
+    await t.checkout('p4');
+    await t.write('clean.txt', 'p4\n');
+    const p4 = await t.commitAll('p4');
+
+    const pairs = [
+      { ours: p1, theirs: p2 },
+      { ours: p1, theirs: p3 },
+      { ours: p2, theirs: p3 },
+      { ours: p3, theirs: p4 },
+    ];
+    const batch = await testMerges(t.repo, pairs);
+    const single = await Promise.all(pairs.map((pair) => testMerge(t.repo, pair.ours, pair.theirs)));
+    expect(batch).toEqual(single);
+    expect(batch[0]!.clean).toBe(false);
+    expect(batch[0]!.files).toEqual(['shared file.txt']);
+    expect(batch[1]!.clean).toBe(true);
+    expect(batch[3]!.clean).toBe(true);
+  });
+
+  it('returns nothing for no pairs', async () => {
+    const t = await repo();
+    expect(await testMerges(t.repo, [])).toEqual([]);
+  });
+
+  it('refuses a sha that is not 40 hex characters before calling git', async () => {
+    let called = false;
+    const fake = {
+      dir: '',
+      async git() {
+        called = true;
+        return { code: 0, stdout: '', stderr: '', timedOut: false };
+      },
+    };
+    await expect(testMerges(fake, [{ ours: 'abc', theirs: '0'.repeat(40) }])).rejects.toThrow(/40 character/);
+    expect(called).toBe(false);
+  });
+
+  it('throws when merge-tree gives a different number of answers', async () => {
+    const fake = {
+      dir: '',
+      async git() {
+        return { code: 0, stdout: `1\0${'a'.repeat(40)}\0\0`, stderr: '', timedOut: false };
+      },
+    };
+    await expect(
+      testMerges(fake, [
+        { ours: '0'.repeat(40), theirs: '1'.repeat(40) },
+        { ours: '0'.repeat(40), theirs: '2'.repeat(40) },
+      ]),
+    ).rejects.toThrow(/answered 1 merges for 2 pairs/);
+  });
+
+  it('throws when git exits with an error', async () => {
+    const t = await repo();
+    await t.write('a.txt', 'a\n');
+    const base = await t.commitAll('base');
+    await expect(testMerges(t.repo, [{ ours: base, theirs: '0'.repeat(40) }])).rejects.toThrow();
   });
 });
 

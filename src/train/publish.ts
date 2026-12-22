@@ -1,0 +1,147 @@
+import type { OpenPull } from '../github/client.js';
+import type { GitHub } from '../github/client.js';
+import type { Repo } from '../git/repo.js';
+import { effect } from '../ledger/effects.js';
+import type { Ledger } from '../ledger/ledger.js';
+import { quietForGitHub } from '../util/text.js';
+
+export interface PublishDeps {
+  ledger: Ledger;
+  github: GitHub;
+  git: Repo;
+  repo: string;
+  token: string;
+  pushUrl?: string;
+}
+
+const BRANCH_PATTERN = /^first-train\/[a-z0-9-]+$/;
+const NETWORK_PATTERN =
+  /could not resolve host|unable to access|failed to connect|connection refused|connection reset|connection timed out|operation timed out|timed out|network is unreachable|remote end hung up|early eof|ssl|tls|temporary failure in name resolution/i;
+
+function guardBranch(branch: string): void {
+  if (!BRANCH_PATTERN.test(branch)) {
+    throw new Error(
+      `refusing branch "${branch}": a first-train branch must look like first-train/<lowercase letters, digits and dashes>`,
+    );
+  }
+}
+
+function basicAuth(token: string): string {
+  return Buffer.from(`x-access-token:${token}`, 'utf8').toString('base64');
+}
+
+function hideSecrets(text: string, token: string): string {
+  let out = text;
+  if (token !== '') {
+    out = out.split(token).join('[hidden]');
+    const basic = basicAuth(token);
+    if (basic !== '') out = out.split(basic).join('[hidden]');
+  }
+  return out;
+}
+
+function pushError(err: unknown, token: string, branch: string): Error {
+  const raw = err instanceof Error ? err.message : String(err);
+  const message = hideSecrets(raw, token);
+  const wrapped = new Error(`push to ${branch} failed: ${message}. Check the repository access and run again.`) as Error & {
+    retryable?: boolean;
+  };
+  if (NETWORK_PATTERN.test(message)) wrapped.retryable = true;
+  return wrapped;
+}
+
+function gitAuthEnv(token: string): Record<string, string> {
+  return {
+    GIT_CONFIG_COUNT: '2',
+    GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader',
+    GIT_CONFIG_VALUE_0: `Authorization: Basic ${basicAuth(token)}`,
+    GIT_CONFIG_KEY_1: 'credential.helper',
+    GIT_CONFIG_VALUE_1: '',
+  };
+}
+
+export async function publishBranch(
+  deps: PublishDeps,
+  input: { branch: string; sha: string },
+): Promise<{ branch: string; sha: string }> {
+  guardBranch(input.branch);
+  const result = { branch: input.branch, sha: input.sha };
+
+  return effect(deps.ledger, {
+    key: `${deps.repo}:push:${input.branch}:${input.sha}`,
+    what: `push ${input.sha} to ${input.branch}`,
+    facts: { repo: deps.repo, branch: input.branch, sha: input.sha },
+    find: async () => {
+      const existing = await deps.github.branchSha(deps.repo, input.branch);
+      if (existing === null) return null;
+      if (existing !== input.sha) {
+        throw new Error(
+          `branch ${input.branch} already exists at ${existing}, not ${input.sha}. Branch names come from content, so this is unexpected. Use a new branch name.`,
+        );
+      }
+      return result;
+    },
+    act: async () => {
+      const url = deps.pushUrl ?? `https://github.com/${deps.repo}.git`;
+      try {
+        await deps.git.git(['push', url, `${input.sha}:refs/heads/${input.branch}`], {
+          env: gitAuthEnv(deps.token),
+        });
+      } catch (err) {
+        throw pushError(err, deps.token, input.branch);
+      }
+      return result;
+    },
+  });
+}
+
+export async function publishPull(
+  deps: PublishDeps,
+  input: { branch: string; base: string; title: string; body: string },
+): Promise<OpenPull> {
+  guardBranch(input.branch);
+  const title = quietForGitHub(input.title);
+  const body = quietForGitHub(input.body);
+
+  return effect(deps.ledger, {
+    key: `${deps.repo}:pull:${input.branch}`,
+    what: `open a pull request from ${input.branch} into ${input.base}`,
+    facts: { repo: deps.repo, branch: input.branch, base: input.base },
+    find: () => deps.github.findPull(deps.repo, input.branch, input.base),
+    act: () =>
+      deps.github.createPull(deps.repo, {
+        head: input.branch,
+        base: input.base,
+        title,
+        body,
+      }),
+  });
+}
+
+export async function closePublished(
+  deps: PublishDeps,
+  input: { number: number; branch: string; why: string },
+): Promise<void> {
+  guardBranch(input.branch);
+  const why = hideSecrets(input.why, deps.token);
+
+  await effect(deps.ledger, {
+    key: `${deps.repo}:close:${input.branch}`,
+    what: `close pull request ${input.number} for ${input.branch}`,
+    facts: { repo: deps.repo, branch: input.branch, number: input.number, why },
+    find: async () => {
+      const pull = await deps.github.findPull(deps.repo, input.branch, 'main');
+      if (pull === null) return { number: input.number };
+      if (pull.number !== input.number) {
+        throw new Error(
+          `branch ${input.branch} has open pull request ${pull.number}, not ${input.number}. Check the branch before closing.`,
+        );
+      }
+      return null;
+    },
+    act: async () => {
+      await deps.github.closePull(deps.repo, input.number);
+      return { number: input.number };
+    },
+  });
+}

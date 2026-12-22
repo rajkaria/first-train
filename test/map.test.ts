@@ -58,7 +58,7 @@ describe('mapClashes', () => {
     expect(result.clashesWithBase).toEqual([{ number: 3, files: ['shared.txt'] }]);
     expect(result.pairsTested).toBe(1);
     expect(result.clashes).toEqual([{ a: 1, b: 2, files: ['pair.txt'] }]);
-    expect([...result.merged.keys()].sort()).toEqual([1, 2]);
+    expect([...result.merged.keys()].sort((a, b) => a - b)).toEqual([1, 2]);
     expect(result.merged.get(1)).toMatch(/^[0-9a-f]{40}$/);
     expect(progress.every((total) => total === 1)).toBe(true);
     expect(initial).not.toBe(base);

@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { run, type RunOptions, type RunResult } from '../util/run.js';
+import { hasControl } from '../util/text.js';
 
 export interface Repo {
   dir: string;
@@ -65,7 +66,7 @@ export function assertSafeRef(value: string): void {
   if (value.startsWith('-')) {
     throw new Error('a ref must not start with a dash');
   }
-  if (/[\s\u0000-\u001f\u007f]/.test(value)) {
+  if (/\s/.test(value) || hasControl(value)) {
     throw new Error('a ref must not contain whitespace or control characters');
   }
   if (value.includes('..')) {

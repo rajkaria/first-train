@@ -1,0 +1,20 @@
+{
+  "repo": "rajkaria/valibot",
+  "queue": "open-circle/valibot",
+  "base": "main",
+  "syncBase": true,
+  "node": "24",
+  "setup": [
+    "corepack enable",
+    "pnpm install --frozen-lockfile",
+    "pnpm -C library build",
+    "pnpm -C packages/to-json-schema build",
+    "pnpm -C codemod/zod-to-valibot build"
+  ],
+  "checks": [
+    { "name": "library", "run": "pnpm -C library exec vitest run --typecheck --reporter=default --reporter=json --outputFile=first-train.json", "report": "library/first-train.json" },
+    { "name": "to-json-schema", "run": "pnpm -C packages/to-json-schema exec vitest run --typecheck --reporter=default --reporter=json --outputFile=first-train.json", "report": "packages/to-json-schema/first-train.json" },
+    { "name": "types", "run": "pnpm -C library exec tsc --noEmit\npnpm -C packages/to-json-schema exec tsc --noEmit" }
+  ],
+  "sonar": { "projectKey": "rajkaria_valibot" }
+}

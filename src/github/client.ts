@@ -22,6 +22,7 @@ export interface CheckRun {
 export interface WorkflowRun {
   id: number;
   title: string;
+  headSha: string;
   status: string;
   conclusion: string | null;
   url: string;
@@ -50,10 +51,12 @@ export interface GitHub {
   checkRuns(repo: string, sha: string): Promise<CheckRun[]>;
   dispatchWorkflow(repo: string, workflowFile: string, ref: string, inputs: Record<string, string>): Promise<void>;
   workflowRuns(repo: string, workflowFile: string, options?: { limit?: number }): Promise<WorkflowRun[]>; // newest first, title = display_title
+  runsForCommit(repo: string, workflowFile: string, sha: string): Promise<WorkflowRun[]>; // newest first
   workflowJobs(repo: string, runId: number): Promise<WorkflowJob[]>;
   jobLog(repo: string, jobId: number): Promise<string>;
   artifacts(repo: string, runId: number): Promise<{ id: number; name: string; bytes: number }[]>;
   downloadArtifact(repo: string, artifactId: number, maxBytes: number): Promise<Uint8Array>; // the zip
+  syncFork(repo: string, branch: string): Promise<void>;
 }
 
 export class GitHubError extends Error {

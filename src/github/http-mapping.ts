@@ -111,6 +111,7 @@ export function mapWorkflowRun(data: Record<string, any>): WorkflowRun {
   return {
     id: data.id,
     title: data.display_title ?? data.name ?? '',
+    headSha: data.head_sha ?? '',
     status: data.status ?? '',
     conclusion: data.conclusion ?? null,
     url: data.html_url ?? '',

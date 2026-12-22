@@ -9,8 +9,18 @@ export interface FakeCall {
 interface FakeRun {
   run: WorkflowRun;
   workflowFile: string;
+  headSha: string;
   ref: string;
   inputs: Record<string, string>;
+}
+
+export interface AddRunOptions {
+  workflowFile?: string;
+  ref?: string;
+  title?: string;
+  status?: string;
+  conclusion?: string | null;
+  createdAt?: string;
 }
 
 export interface FakeState {
@@ -24,6 +34,7 @@ export interface FakeState {
   runArtifacts: Record<number, { id: number; name: string; data: Uint8Array }[]>;
   jobLogs: Record<number, string>;
   setCheckRuns(sha: string, runs: CheckRun[]): void;
+  addRun(sha: string, options?: AddRunOptions): WorkflowRun;
   finishRun(
     id: number,
     result: { conclusion: string | null; jobs?: WorkflowJob[]; artifacts?: { name: string; data: Uint8Array }[] },
@@ -58,6 +69,26 @@ export function createFakeGitHub(seed?: number): FakeGitHub {
 
     setCheckRuns(sha: string, runs: CheckRun[]) {
       state.checkRuns[sha] = runs;
+    },
+
+    addRun(sha: string, options: AddRunOptions = {}) {
+      const run: WorkflowRun = {
+        id: id(),
+        title: options.title ?? '',
+        headSha: sha,
+        status: options.status ?? 'queued',
+        conclusion: options.conclusion ?? null,
+        url: `https://github.com/fake/actions/runs/${nextId - 1}`,
+        createdAt: options.createdAt ?? new Date().toISOString(),
+      };
+      state.runs.unshift({
+        run,
+        workflowFile: options.workflowFile ?? 'first-train-checks.yml',
+        headSha: sha,
+        ref: options.ref ?? 'main',
+        inputs: {},
+      });
+      return run;
     },
 
     finishRun(runId: number, result: { conclusion: string | null; jobs?: WorkflowJob[]; artifacts?: { name: string; data: Uint8Array }[] }) {
@@ -148,15 +179,17 @@ export function createFakeGitHub(seed?: number): FakeGitHub {
     checkRuns: wrap('checkRuns', async (_repo: string, sha: string) => state.checkRuns[sha] ?? []),
 
     dispatchWorkflow: wrap('dispatchWorkflow', async (repo: string, workflowFile: string, ref: string, inputs: Record<string, string>) => {
+      const headSha = state.shas[`${repo}:${ref}`] ?? '';
       const run: WorkflowRun = {
         id: id(),
         title: inputs.title ?? workflowFile,
+        headSha,
         status: 'queued',
         conclusion: null,
         url: `https://github.com/${repo}/actions/runs/${nextId - 1}`,
         createdAt: new Date().toISOString(),
       };
-      state.runs.unshift({ run, workflowFile, ref, inputs });
+      state.runs.unshift({ run, workflowFile, headSha, ref, inputs });
     }),
 
     workflowRuns: wrap('workflowRuns', async (_repo: string, workflowFile: string, options: { limit?: number } = {}) => {
@@ -164,6 +197,10 @@ export function createFakeGitHub(seed?: number): FakeGitHub {
       const runs = matching.map((entry) => entry.run);
       return options.limit === undefined ? runs : runs.slice(0, options.limit);
     }),
+
+    runsForCommit: wrap('runsForCommit', async (_repo: string, workflowFile: string, sha: string) =>
+      state.runs.filter((entry) => entry.workflowFile === workflowFile && entry.headSha === sha).map((entry) => entry.run),
+    ),
 
     workflowJobs: wrap('workflowJobs', async (_repo: string, runId: number) => state.runJobs[runId] ?? []),
 
@@ -185,6 +222,8 @@ export function createFakeGitHub(seed?: number): FakeGitHub {
       }
       throw new Error(`artifact ${artifactId} not found`);
     }),
+
+    syncFork: wrap('syncFork', async (_repo: string, _branch: string) => {}),
   };
 
   return { github, state, calls, failNext };

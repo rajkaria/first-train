@@ -29,12 +29,12 @@ export interface Ledger {
 const FIXED_FIELDS = new Set(['seq', 'at', 'run', 'kind']);
 
 const KEY_PATTERNS: RegExp[] = [
-  /ghp_[A-Za-z0-9]+/,
-  /github_pat_[A-Za-z0-9_]+/,
-  /gho_[A-Za-z0-9]+/,
-  /sk-[A-Za-z0-9_-]{20,}/,
-  /squ_[A-Za-z0-9]+/,
-  /sqp_[A-Za-z0-9]+/,
+  /ghp_[A-Za-z0-9]+/g,
+  /github_pat_[A-Za-z0-9_]+/g,
+  /gho_[A-Za-z0-9]+/g,
+  /(?<![A-Za-z0-9_])sk-[A-Za-z0-9_-]{20,}/g,
+  /squ_[A-Za-z0-9]+/g,
+  /sqp_[A-Za-z0-9]+/g,
 ];
 
 function secretValues(): Set<string> {
@@ -47,15 +47,17 @@ function secretValues(): Set<string> {
   return values;
 }
 
-function looksLikeKey(value: string): boolean {
-  return KEY_PATTERNS.some((pattern) => pattern.test(value));
+function redactString(value: string, secrets: Set<string>): string {
+  let out = value;
+  for (const pattern of KEY_PATTERNS) out = out.replace(pattern, '[hidden]');
+  for (const secret of secrets) {
+    if (out.includes(secret)) out = out.split(secret).join('[hidden]');
+  }
+  return out;
 }
 
 function redact(value: unknown, secrets: Set<string>): unknown {
-  if (typeof value === 'string') {
-    if (looksLikeKey(value) || secrets.has(value)) return '[hidden]';
-    return value;
-  }
+  if (typeof value === 'string') return redactString(value, secrets);
   if (Array.isArray(value)) return value.map((item) => redact(item, secrets));
   if (value !== null && typeof value === 'object') {
     const out: Record<string, unknown> = {};
@@ -105,7 +107,7 @@ function readState(raw: string, file: string): ReadState {
     }
     entries.push(entry);
     lastSeq = entry.seq;
-    offset += line.length + 1;
+    offset += Buffer.byteLength(line, 'utf8') + 1;
     lastGoodEnd = offset;
   }
 
@@ -160,8 +162,9 @@ function releaseLock(file: string): void {
   }
 }
 
-function makeLedger(file: string, run: string, now: () => Date, startSeq: number): Ledger {
+function makeLedger(file: string, run: string, now: () => Date, startSeq: number, initial: Entry[]): Ledger {
   let seq = startSeq;
+  const stored = [...initial];
 
   return {
     run,
@@ -184,11 +187,11 @@ function makeLedger(file: string, run: string, now: () => Date, startSeq: number
         closeSync(fd);
       }
       seq += 1;
+      stored.push(entry);
       return entry;
     },
     entries() {
-      if (!existsSync(file)) return [];
-      return readState(readFileSync(file, 'utf8'), file).entries;
+      return stored;
     },
     close() {
       releaseLock(file);
@@ -201,18 +204,21 @@ export function openLedger(file: string, run: string, options?: { now?: () => Da
   acquireLock(file);
   try {
     let seq = 1;
+    let initial: Entry[] = [];
     if (existsSync(file)) {
-      const state = readState(readFileSync(file, 'utf8'), file);
+      const raw = readFileSync(file);
+      const state = readState(raw.toString('utf8'), file);
       seq = state.lastSeq + 1;
+      initial = state.entries;
       if (state.halfWritten) {
-        const removed = readFileSync(file, 'utf8').length - state.lastGoodEnd;
+        const removed = raw.length - state.lastGoodEnd;
         if (removed > 0) truncateSync(file, state.lastGoodEnd);
-        const ledger = makeLedger(file, run, now, seq);
+        const ledger = makeLedger(file, run, now, seq, initial);
         ledger.write('ledger.repaired', { bytes: removed });
         return ledger;
       }
     }
-    return makeLedger(file, run, now, seq);
+    return makeLedger(file, run, now, seq, initial);
   } catch (err) {
     releaseLock(file);
     throw err;

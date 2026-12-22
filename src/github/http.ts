@@ -91,7 +91,7 @@ export function createGitHub(options: CreateGitHubOptions): GitHub {
 
     async updatePullBody(repo: string, number: number, body: string) {
       assertRepo(repo);
-      const response = await request('PATCH', `${apiUrl}/repos/${repo}/pulls/${number}`, { body, canRetry: false });
+      const response = await request('PATCH', `${apiUrl}/repos/${repo}/pulls/${number}`, { body: { body }, canRetry: false });
       await ensureOk(response);
     },
 
@@ -126,6 +126,31 @@ export function createGitHub(options: CreateGitHubOptions): GitHub {
       return runs;
     },
 
+    async runsForCommit(repo: string, workflowFile: string, sha: string) {
+      assertRepo(repo);
+      const runs: WorkflowRun[] = [];
+      const base =
+        `${apiUrl}/repos/${repo}/actions/workflows/${encodeURIComponent(workflowFile)}/runs` +
+        `?head_sha=${encodeURIComponent(sha)}&per_page=100`;
+      let url: string | null = base;
+      while (url) {
+        const response = await request('GET', url, { canRetry: true });
+        await ensureOk(response);
+        const data = (await response.json()) as Record<string, any>;
+        const list = Array.isArray(data.workflow_runs) ? data.workflow_runs : [];
+        for (const item of list) {
+          const run = mapWorkflowRun(item as Record<string, any>);
+          if (run.headSha === sha) runs.push(run);
+        }
+        url = nextPageUrl(response);
+      }
+      runs.sort((a, b) => {
+        const byTime = Date.parse(b.createdAt) - Date.parse(a.createdAt);
+        return Number.isNaN(byTime) || byTime === 0 ? b.id - a.id : byTime;
+      });
+      return runs;
+    },
+
     async workflowJobs(repo: string, runId: number) {
       assertRepo(repo);
       const items = await allPaged(`${apiUrl}/repos/${repo}/actions/runs/${runId}/jobs`);
@@ -137,6 +162,15 @@ export function createGitHub(options: CreateGitHubOptions): GitHub {
       const response = await request('GET', `${apiUrl}/repos/${repo}/actions/jobs/${jobId}/logs`, { canRetry: true });
       await ensureOk(response);
       return response.text();
+    },
+
+    async syncFork(repo: string, branch: string) {
+      assertRepo(repo);
+      const response = await request('POST', `${apiUrl}/repos/${repo}/merge-upstream`, {
+        body: { branch },
+        canRetry: false,
+      });
+      await ensureOk(response);
     },
 
     async artifacts(repo: string, runId: number) {

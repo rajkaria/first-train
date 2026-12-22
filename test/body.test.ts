@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest';
+import { pairBody, trainBody } from '../src/train/body.js';
+import type { Car, Coupled } from '../src/train/couple.js';
+
+const car: Car = {
+  id: '1704',
+  numbers: [1704],
+  title: 'Ping @name about #12 see https://github.com/owner/repo <script>alert(1)</script>',
+  sha: 'a'.repeat(40),
+};
+
+const bumped: Coupled['bumped'] = [
+  { car: { id: '1756', numbers: [1756], title: 'Other <b>change</b>', sha: 'b'.repeat(40) }, files: ['src/x.ts'] },
+];
+
+describe('trainBody', () => {
+  it('escapes untrusted titles and writes the footer', () => {
+    const body = trainBody({
+      cars: [car],
+      bumped,
+      baseSha: 'c'.repeat(40),
+      repairs: [{ id: '1704+1756', files: ['src/a.ts', 'src/b.ts'], summary: 'Fixed @bob `<tag>`' }],
+      needsPerson: [{ id: '1800', reason: 'Tests still fail @alice' }],
+    });
+
+    expect(body).toContain('First Train never merges. A person does.');
+    expect(body).not.toContain('@name');
+    expect(body).not.toContain('@bob');
+    expect(body).not.toContain('@alice');
+    expect(body).not.toContain('#12');
+    expect(body).not.toContain('github.com');
+    expect(body).not.toContain('http');
+    expect(body).not.toContain('<script');
+    expect(body).not.toContain('<b>');
+    expect(body).toContain('&lt;script&gt;');
+    expect(body).toContain('src/x.ts');
+    expect(body).toContain('1704+1756');
+    expect(body).toContain('src/a.ts');
+    expect(body).toContain('1800');
+    expect(body).toContain('Tests still fail alice');
+  });
+
+  it('shortens a long title', () => {
+    const long = 'x'.repeat(200);
+    const body = trainBody({
+      cars: [{ id: '1', numbers: [1], title: long, sha: 'a'.repeat(40) }],
+      bumped: [],
+      baseSha: 'c'.repeat(40),
+      repairs: [],
+      needsPerson: [],
+    });
+    expect(body).not.toContain(long);
+    expect(body).toContain('...');
+  });
+});
+
+describe('pairBody', () => {
+  it('names the pair, the files and the footer', () => {
+    const body = pairBody({
+      baseSha: 'c'.repeat(40),
+      ids: ['1704', '1756'],
+      files: ['src/a.ts'],
+      summary: 'Merge both @name <script>',
+    });
+    expect(body).toContain('1704');
+    expect(body).toContain('1756');
+    expect(body).toContain('src/a.ts');
+    expect(body).toContain('First Train never merges. A person does.');
+    expect(body).not.toContain('@name');
+    expect(body).not.toContain('<script');
+  });
+});

@@ -121,6 +121,13 @@ describe('text', () => {
     expect(quietForGitHub('a@b.com')).toBe('a@b.com');
     expect(quietForGitHub('https://github.com/rajkaria/first-train')).toBe('/rajkaria/first-train');
     expect(quietForGitHub('fixes #12')).toBe('fixes 12');
+    expect(quietForGitHub('[@bob]')).toBe('[bob]');
+    expect(quietForGitHub('"@bob"')).toBe('"bob"');
+    expect(quietForGitHub('a,@bob')).toBe('a,bob');
+    expect(quietForGitHub('>@bob,*@bob')).toBe('>bob,*bob');
+    expect(quietForGitHub('hi @org/team')).toBe('hi org/team');
+    expect(quietForGitHub('http://www.github.com/x')).toBe('/x');
+    expect(quietForGitHub('GH-12')).toBe('12');
   });
 
   it('shorten collapses whitespace and cuts with an ellipsis', () => {

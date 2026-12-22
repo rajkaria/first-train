@@ -1,17 +1,12 @@
 import type { ScanResult } from '../types.js';
-import { shorten } from '../util/text.js';
+import { shorten, stripControl } from '../util/text.js';
 
 export interface ScanTextOptions {
   colour?: boolean;
 }
 
 export function cleanTitle(text: string): string {
-  let out = text
-    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
-    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
-    .replace(/\x1b[@-Z\\-_]/g, '');
-  out = out.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ');
-  out = out.replace(/\s+/g, ' ').trim();
+  const out = stripControl(text, ' ').replace(/\s+/g, ' ').trim();
   return shorten(out, 60);
 }
 
@@ -49,7 +44,7 @@ export function scanText(result: ScanResult, options?: ScanTextOptions): string 
       lines.push(`#${number}  ${entry.count} clashes  ${title}  clashes with ${others}`);
     }
     if (entries.length > 15) {
-      lines.push(`... and ${entries.length - 15} more.`);
+      lines.push(`${entries.length - 15} more clash too. Use --json to see all of them.`);
     }
   }
 

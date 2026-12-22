@@ -109,7 +109,29 @@ describe('scan', () => {
     expect(text).toContain('Read 4 of 4 open. Tested 1 pairs.');
     expect(text).toContain(`Base ${main.slice(0, 7)}.`);
     expect(text).toContain('No code from the pull requests was run.');
-    expect(text).toMatch(/^[\x20-\x7e\n]*2 pull requests/);
+    expect([...text].every((ch) => ch === '\n' || (ch >= ' ' && ch <= '~'))).toBe(true);
+    expect(text.startsWith('2 pull requests')).toBe(true);
+  });
+
+  it('says how many more clash and points at --json', () => {
+    const ready = Array.from({ length: 16 }, (_, i) => pull(i + 1));
+    const clashes = Array.from({ length: 15 }, (_, i) => ({ a: i + 1, b: i + 2, files: ['f.txt'] }));
+    const text = scanText({
+      repo: 'owner/repo',
+      base: 'main',
+      baseSha: 'a'.repeat(40),
+      scannedAt: '2024-06-01T12:00:00Z',
+      open: 16,
+      read: 16,
+      ready,
+      notReady: [],
+      clashesWithBase: [],
+      pairsTested: 120,
+      clashes,
+      train: [],
+    });
+    expect(text).toContain('1 more clash too. Use --json to see all of them.');
+    expect(text).not.toContain('... and');
   });
 
   it('says none clash when the queue is clean', async () => {

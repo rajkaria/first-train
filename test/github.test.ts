@@ -142,6 +142,62 @@ describe('createGitHub', () => {
     expect(waits).toContain(2000);
   });
 
+  it('sends the pull request body as a JSON object field', async () => {
+    let sent: unknown;
+    const fetch: MockFetch = async (_input, init) => {
+      sent = JSON.parse(String(init?.body));
+      return jsonResponse({});
+    };
+    const github = createGitHub({ token: 't', fetch });
+    await github.updatePullBody('a/b', 7, 'hello world');
+    expect(sent).toEqual({ body: 'hello world' });
+  });
+
+  it('gives each try a signal and retries a timeout like a network error', async () => {
+    let calls = 0;
+    const waits: number[] = [];
+    const fetch: MockFetch = async (_input, init) => {
+      calls += 1;
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      if (calls === 1) throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+      return jsonResponse({ default_branch: 'main', private: false });
+    };
+    const github = createGitHub({
+      token: 't',
+      fetch,
+      sleep: async (ms: number) => {
+        waits.push(ms);
+      },
+    });
+    const info = await github.repoInfo('a/b');
+    expect(info.defaultBranch).toBe('main');
+    expect(calls).toBe(2);
+    expect(waits).toContain(1000);
+  });
+
+  it('retries a GraphQL answer with a RATE_LIMITED error', async () => {
+    let calls = 0;
+    const waits: number[] = [];
+    const fetch: MockFetch = async () => {
+      calls += 1;
+      if (calls === 1) {
+        return jsonResponse({ errors: [{ type: 'RATE_LIMITED', message: 'slow down' }] });
+      }
+      return openPullsResponse([], 0);
+    };
+    const github = createGitHub({
+      token: 't',
+      fetch,
+      sleep: async (ms: number) => {
+        waits.push(ms);
+      },
+    });
+    const { total } = await github.openPullRequests('a/b', { base: 'main', limit: 10 });
+    expect(total).toBe(0);
+    expect(calls).toBe(2);
+    expect(waits).toContain(1000);
+  });
+
   it('does not retry a POST that creates something', async () => {
     let calls = 0;
     const fetch: MockFetch = async () => {

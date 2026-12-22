@@ -29,8 +29,13 @@ source = "environment"
 name = "DEEPSEEK_API_KEY"
 `, { mode: 0o600 });
 env.TIRION_HOME = home;
+const tirion = process.env.TIRION_BIN ?? join(homedir(), '.local/bin/tirion');
+if (!existsSync(tirion)) {
+  console.error(`Tirion was not found at ${tirion}. Set TIRION_BIN to the full path of the tirion program.`);
+  process.exit(1);
+}
 const started = Date.now();
-const run = spawnSync('tirion', [
+const run = spawnSync(tirion, [
   '--prompt', '@' + join(evidence, 'prompts', `${task}.md`),
   '--format', 'result-json', '--timeout', process.env.FT_TIMEOUT ?? '1500',
   '--reasoning-effort', process.env.FT_EFFORT ?? 'low', '--no-memory-auto-save', '--access', 'workspace', '--in-process', '-C', resolve(folder),

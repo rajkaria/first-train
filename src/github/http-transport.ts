@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from '../util/text.js';
 import { GitHubError } from './client.js';
 
 export interface CreateGitHubOptions {
@@ -11,6 +12,7 @@ const REPO_PATTERN = /^[\w.-]+\/[\w.-]+$/;
 const MAX_RETRIES = 5;
 const BACKOFF_MS = [1000, 2000, 4000, 8000] as const;
 const MAX_WAIT_MS = 15 * 60 * 1000;
+const REQUEST_TIMEOUT_MS = 60 * 1000;
 
 export interface Transport {
   readonly apiUrl: string;
@@ -29,7 +31,7 @@ export function createTransport(options: CreateGitHubOptions): Transport {
   const token = options.token;
   const fetchFn = options.fetch ?? fetch;
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  const apiUrl = (options.apiUrl ?? 'https://api.github.com').replace(/\/+$/, '');
+  const apiUrl = trimTrailingSlashes(options.apiUrl ?? 'https://api.github.com');
   const apiHost = new URL(apiUrl).host;
 
   function assertRepo(repo: string): void {
@@ -111,7 +113,7 @@ export function createTransport(options: CreateGitHubOptions): Transport {
     let response: Response;
     for (let attempt = 0; ; attempt += 1) {
       try {
-        response = await fetchWithRedirects(url, init);
+        response = await fetchWithRedirects(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
       } catch (error) {
         if (!canRetry || attempt >= MAX_RETRIES) {
           const message = error instanceof Error && error.message ? error.message : 'network request failed';
@@ -171,9 +173,10 @@ export function createTransport(options: CreateGitHubOptions): Transport {
     const link = response.headers.get('link');
     if (!link) return null;
     for (const part of link.split(',')) {
-      if (!/rel="next"/.test(part)) continue;
-      const match = part.match(/<([^>]+)>/);
-      if (match && match[1]) return match[1];
+      if (!part.includes('rel="next"')) continue;
+      const open = part.indexOf('<');
+      const close = open === -1 ? -1 : part.indexOf('>', open + 1);
+      if (open !== -1 && close > open + 1) return part.slice(open + 1, close);
     }
     return null;
   }
@@ -205,16 +208,22 @@ export function createTransport(options: CreateGitHubOptions): Transport {
   }
 
   async function graphql(query: string, variables: Record<string, unknown>): Promise<Record<string, any>> {
-    const response = await request('POST', `${apiUrl}/graphql`, { body: { query, variables }, canRetry: true });
-    await ensureOk(response);
-    const data = (await response.json()) as { data?: Record<string, any>; errors?: unknown[] };
-    if (data.errors && data.errors.length > 0) {
-      const first = data.errors[0];
-      const message = first && typeof first === 'object' && (first as { message?: unknown }).message;
-      const text = typeof message === 'string' ? message : 'GraphQL answered with an error';
-      throw new GitHubError(withoutToken(text), 200, false);
+    for (let attempt = 0; ; attempt += 1) {
+      const response = await request('POST', `${apiUrl}/graphql`, { body: { query, variables }, canRetry: true });
+      await ensureOk(response);
+      const data = (await response.json()) as { data?: Record<string, any>; errors?: unknown[] };
+      if (data.errors && data.errors.length > 0) {
+        const first = data.errors[0];
+        const error = first && typeof first === 'object' ? (first as { message?: unknown; type?: unknown }) : {};
+        if (error.type === 'RATE_LIMITED' && attempt < MAX_RETRIES) {
+          await sleep(retryAfterMs(response, attempt));
+          continue;
+        }
+        const text = typeof error.message === 'string' ? error.message : 'GraphQL answered with an error';
+        throw new GitHubError(withoutToken(text), 200, false);
+      }
+      return data.data ?? {};
     }
-    return data.data ?? {};
   }
 
   return {

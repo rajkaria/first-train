@@ -51,6 +51,25 @@ describe('ledger', () => {
     expect(entries[1]!.bytes).toBe(tail.length);
   });
 
+  it('repairs a half-written tail in bytes when an entry has an emoji', () => {
+    const file = ledgerFile();
+    const first = openLedger(file, 'run-one');
+    first.write('note', { text: 'héllo 😀' });
+    first.close();
+
+    const tail = '{"seq":2,"at":"cut","run":"run-one","kind":"half';
+    writeFileSync(file, Buffer.concat([readFileSync(file), Buffer.from(tail)]));
+
+    const second = openLedger(file, 'run-one');
+    const entries = second.entries();
+    second.close();
+
+    expect(entries.map((e) => e.kind)).toEqual(['note', 'ledger.repaired']);
+    expect(entries[0]!.text).toBe('héllo 😀');
+    expect(entries[1]!.bytes).toBe(Buffer.byteLength(tail));
+    expect(readFileSync(file, 'utf8')).not.toContain('"half');
+  });
+
   it('throws on damage in the middle', () => {
     const file = ledgerFile();
     const first = openLedger(file, 'run-one');
@@ -102,6 +121,32 @@ describe('ledger', () => {
     const deep = level.deep as Array<Record<string, unknown>>;
     expect(deep[0]!.pat).toBe('[hidden]');
     expect(entry.clean).toBe('keep me');
+  });
+
+  it('replaces keys inside a longer string and keeps the rest', () => {
+    const file = ledgerFile();
+    const key = `ghp_${'a'.repeat(30)}`;
+    const sk = `sk-${'b'.repeat(25)}`;
+    const task = `task-${'c'.repeat(25)}`;
+    const first = openLedger(file, 'run-one');
+    first.write('mixed', { msg: `token ${key} here`, sk: `key=${sk} end`, task });
+    first.close();
+
+    const entry = readLedger(file)[0]!;
+    expect(entry.msg).toBe('token [hidden] here');
+    expect(entry.sk).toBe('key=[hidden] end');
+    expect(entry.task).toBe(task);
+  });
+
+  it('keeps entries in memory after opening', () => {
+    const file = ledgerFile();
+    const first = openLedger(file, 'run-one');
+    first.write('first', {});
+    rmSync(file, { force: true });
+    expect(first.entries().map((e) => e.kind)).toEqual(['first']);
+    first.write('second', {});
+    expect(first.entries().map((e) => e.kind)).toEqual(['first', 'second']);
+    first.close();
   });
 
   it('hides values of secret environment variables', () => {
