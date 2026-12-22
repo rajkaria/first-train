@@ -1,51 +1,27 @@
 import type { Facts } from './facts.js';
-import { escapeHtml, formatSeconds, formatUsd, gapWords, passedChecks, plural, safeHref } from './format.js';
-import { clashList, clashSvg } from './svg.js';
+import type { CrossTableFact } from './facts-types.js';
+import { escapeHtml, formatUsd, plural, safeHref } from './format.js';
+import { CSS } from './html-css.js';
+import { clashMap, EDGE_LEGEND, NODE_LEGEND } from './svg.js';
+import {
+  clashLine,
+  clashSummary,
+  decisionCards,
+  leftOutView,
+  nextStep,
+  numberRows,
+  proofLabel,
+  repairedPairs,
+  sourceLine,
+  wrongItems,
+  type DecisionView,
+} from './view.js';
 
 export interface HtmlWords {
   headline: string;
   text: string;
 }
 
-const CSS = `
-:root{--paper:#f7f4ee;--ink:#1b1b1b;--muted:#666;--rule:#d8d2c6;--accent:#a8430b;--soft:#ece7dc}
-@media(prefers-color-scheme:dark){:root{--paper:#151515;--ink:#f0ece2;--muted:#a8a296;--rule:#3b3832;--accent:#f0a35e;--soft:#22201d}}
-*{box-sizing:border-box}
-html{background:var(--paper);color:var(--ink)}
-body{margin:0;font:17px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
-main{max-width:800px;margin:0 auto;padding:44px 22px 70px}
-header{border-bottom:3px solid var(--ink);padding-bottom:22px;margin-bottom:34px}
-.kicker{font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.16em;text-transform:uppercase;color:var(--accent);margin:0 0 16px}
-h1{font-size:clamp(2.3rem,7vw,4.2rem);line-height:1.02;letter-spacing:-.03em;margin:0 0 16px;font-weight:750}
-.lede{font-size:1.22rem;max-width:58ch;margin:0;color:var(--muted)}
-h2{font-size:1.55rem;letter-spacing:-.015em;line-height:1.15;margin:46px 0 14px;padding-top:12px;border-top:1px solid var(--rule)}
-h3{font-size:1.1rem;margin:24px 0 8px}
-p,ul{margin:0 0 14px}
-ul{padding-left:20px}
-li{margin:4px 0}
-a{color:var(--accent)}
-.button{display:inline-block;margin:8px 0 4px;padding:12px 20px;background:var(--accent);color:var(--paper);font-weight:700;text-decoration:none;border-radius:2px}
-.quiet{color:var(--muted)}
-.row{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:baseline}
-.num{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums}
-.stack>div{border-top:1px solid var(--rule);padding:12px 0}
-.stack>div:first-child{border-top:0}
-.map-wrap{display:flex;gap:26px;align-items:flex-start;margin:10px 0 22px}
-.map-wrap figure{margin:0;flex:0 0 250px}
-.map{width:100%;height:auto;display:block}
-.map text{fill:var(--ink);font:600 14px ui-monospace,SFMono-Regular,Menlo,monospace}
-.map .node{fill:var(--paper);stroke:var(--ink);stroke-width:2}
-.map .edge{stroke:var(--muted);stroke-width:2}
-.map .edge.repaired{stroke:var(--accent);stroke-width:3;stroke-dasharray:7 5}
-figcaption{font-size:.85rem;color:var(--muted);margin-top:4px}
-.pick{display:grid;grid-template-columns:1fr 1fr;gap:0;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule);margin:14px 0 24px}
-.pick>div{padding:14px 16px 14px 0}
-.pick>div+div{padding-left:16px;border-left:1px solid var(--rule)}
-.pick small{display:block;color:var(--muted);font:600 12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace}
-.mistake{border-left:3px solid var(--accent);padding-left:14px;margin:10px 0}
-@media(max-width:620px){.map-wrap{flex-direction:column}.pick{grid-template-columns:1fr}.pick>div+div{padding-left:0;border-left:0;border-top:1px solid var(--rule)}main{padding-top:28px}}
-@media print{body{font-size:11pt}main{max-width:none;padding:0}.button{display:none}a{color:inherit;text-decoration:none}h2{break-after:avoid}.map-wrap{break-inside:avoid}}
-`;
 
 function h(text: string): string {
   return escapeHtml(text);
@@ -62,95 +38,88 @@ function pullLink(facts: Facts, number: number): string {
   return linkOrText(`https://github.com/${facts.queueRepo}/pull/${number}`, String(number));
 }
 
+function pullLinkText(facts: Facts, id: string, title: string): string {
+  const number = Number(id);
+  const link = /^\d+$/.test(id) && number > 0 ? pullLink(facts, number) : h(id);
+  return title !== '' && title !== id ? `${link} ${h(title)}` : link;
+}
+
 function headerSection(facts: Facts, words: HtmlWords): string {
   const notes: string[] = [];
   const stated = `${words.headline} ${words.text}`;
-  if (facts.running && !stated.includes('still running')) {
-    notes.push('<p class="lede">This run is still running.</p>');
+  if (facts.running && !stated.includes('still running')) notes.push('<p class="lede">This run is still running.</p>');
+  if (facts.empty && !stated.includes('Nothing was ready to leave')) notes.push('<p class="lede">Nothing was ready to leave.</p>');
+  const step = nextStep(facts);
+  let next = `<div class="next none"><p>${h(step.text)}</p></div>`;
+  if (step.train) {
+    const href = safeHref(step.pullUrl) || (step.pull > 0 ? safeHref(`https://github.com/${facts.queueRepo}/pull/${step.pull}`) : '');
+    const button = href === '' ? `<span class="button">${h(step.text)}</span>` : `<a class="button" href="${h(href)}" rel="noreferrer">${h(step.text)}</a>`;
+    const branchPart = step.branch === '' ? '' : `Branch <span class="num">${h(step.branch)}</span>`;
+    const pullPart = step.pull > 0 ? `Pull request ${pullLink(facts, step.pull)}` : '';
+    const parts = [branchPart, pullPart].filter((part) => part !== '').join('. ');
+    const branch = parts === '' ? '' : `<p class="branch">${parts}.</p>`;
+    next = `<div class="next">${button}${branch}</div>`;
   }
-  if (facts.empty && !stated.includes('Nothing was ready to leave')) {
-    notes.push('<p class="lede">Nothing was ready to leave.</p>');
-  }
-  return `<header><p class="kicker">First Train morning report</p><h1>${h(words.headline)}</h1><p class="lede">${h(words.text)}</p>${notes.join('')}</header>`;
+  return `<header><p class="kicker">First Train morning report</p><h1>${h(words.headline)}</h1><p class="lede">${h(words.text)}</p>${notes.join('')}${next}</header>`;
+}
+
+function carRow(facts: Facts, car: NonNullable<Facts['train']>['cars'][number]): string {
+  const numbers = car.numbers.length > 0 ? car.numbers.map((number) => pullLink(facts, number)).join(' and ') : h(car.id);
+  const title = car.title !== '' && car.title !== car.id ? `<span class="car-title">${h(car.title)}</span>` : '<span class="car-title"></span>';
+  const author = car.author === '' ? '' : `<span class="author">${h(car.author)}</span>`;
+  return `<div class="car"><span class="car-num">${numbers}</span>${title}${author}<span class="tag">${h(car.how)}</span></div>`;
 }
 
 function trainSection(facts: Facts): string {
   const train = facts.train;
-  const count = train === null ? 0 : train.cars.reduce((sum, car) => sum + car.numbers.length, 0);
-  const out = [`<section><h2 class="num">${count} ${plural(count, 'pull request', 'pull requests')} can land now</h2>`];
+  const out = ['<section><h2>On the train</h2>'];
   if (train === null) {
-    out.push(`<p>${facts.empty ? 'Nothing boarded.' : 'No train is ready yet.'}</p></section>`);
+    out.push('<p class="quiet">No train is ready.</p></section>');
     return out.join('');
   }
-  const button = safeHref(train.pullUrl) !== ''
-    ? `<a class="button" href="${h(safeHref(train.pullUrl))}" rel="noreferrer">Open the train pull request</a>`
-    : '';
-  out.push(button);
-  out.push(`<div class="row"><span>Branch <span class="num">${h(train.branch)}</span></span>${train.pull > 0 ? `<span>Pull request ${pullLink(facts, train.pull)}</span>` : ''}</div>`);
-  if (train.cars.length > 0) {
-    out.push('<ul>');
-    for (const car of train.cars) {
-      const clicks = car.numbers.map((number) => pullLink(facts, number)).join(', ');
-      out.push(`<li>${h(car.title)}${clicks !== '' ? ` <span class="num">(${clicks})</span>` : ''}</li>`);
-    }
-    out.push('</ul>');
+  if (train.cars.length === 0) out.push('<p class="quiet">No car is on the train.</p>');
+  else out.push(`<div class="cars">${train.cars.map((car) => carRow(facts, car)).join('')}</div>`);
+  if (train.checks.length > 0) {
+    const checks = train.checks.map((check) => linkOrText(check.url, `${check.name}: ${check.state}`)).join(', ');
+    out.push(`<p class="proof">Checks: ${checks}.</p>`);
   }
-  const passed = passedChecks(facts);
-  if (passed.length > 0) {
-    out.push(`<p>Checks passed: ${passed.map((check) => linkOrText(check.url, check.name)).join(', ')}.</p>`);
+  if (train.gate === null) out.push('<p class="proof quiet">Quality gate: not set up.</p>');
+  else {
+    const reason = train.gate.reason === '' ? '' : ` ${h(train.gate.reason)}`;
+    out.push(`<p class="proof">Quality gate: ${linkOrText(train.gate.url, train.gate.state)}.${reason}</p>`);
   }
-  if (train.gate === null) out.push('<p class="quiet">Quality gate: not set up.</p>');
-  else out.push(`<p>Quality gate: ${linkOrText(train.gate.url, train.gate.state)}${train.gate.reason !== '' ? `. ${h(train.gate.reason)}` : '.'}</p>`);
   out.push('</section>');
   return out.join('');
 }
 
-function mapBlock(facts: Facts, after: boolean): string {
-  const label = after ? 'After' : 'Before';
-  const list = clashList(facts.clashes, after).map((line) => `<li>${h(line)}</li>`).join('');
-  return `<div class="map-wrap"><figure>${clashSvg(facts.clashes, after)}<figcaption>${label} repairs</figcaption></figure><ul>${list}</ul></div>`;
+function crossTable(card: DecisionView, cross: CrossTableFact): string {
+  return `<div class="table-wrap"><table class="cross"><thead><tr><th></th><th>tests of ${h(card.a)}</th><th>tests of ${h(card.b)}</th></tr></thead><tbody><tr><th>code of ${h(card.a)}</th><td>${h(cross.codeATestsA)}</td><td>${h(cross.codeATestsB)}</td></tr><tr><th>code of ${h(card.b)}</th><td>${h(cross.codeBTestsA)}</td><td>${h(cross.codeBTestsB)}</td></tr></tbody></table></div>`;
 }
 
-function clashSection(facts: Facts): string {
-  return `<section><h2>Clash map</h2>${mapBlock(facts, false)}${mapBlock(facts, true)}</section>`;
+function decisionsSection(facts: Facts): string {
+  const out = ['<section><h2>You decide</h2>'];
+  const cards = decisionCards(facts);
+  if (cards.length === 0) out.push('<p class="quiet">No pair needs a person.</p>');
+  for (const card of cards) {
+    const a = pullLinkText(facts, card.a, card.aTitle);
+    const b = pullLinkText(facts, card.b, card.bTitle);
+    out.push(`<article class="decide-card"><h3>${a} <span class="or">or</span> ${b}</h3><p>${h(card.reason)}</p>${card.cross === null ? '' : crossTable(card, card.cross)}</article>`);
+  }
+  out.push('</section>');
+  return out.join('');
 }
 
 function repairsSection(facts: Facts): string {
-  const repaired = facts.repairs.filter((item) => item.outcome === 'repaired');
-  const out = ['<section><h2>Repaired pairs</h2>'];
-  if (repaired.length === 0) out.push('<p class="quiet">No pair was repaired.</p></section>');
+  const repaired = repairedPairs(facts);
+  const out = ['<section><h2>What was repaired</h2>'];
+  if (repaired.length === 0) out.push('<p class="quiet">No pair was repaired.</p>');
   else {
     out.push('<div class="stack">');
     for (const repair of repaired) {
-      const proof = repair.proofUrls.map((url) => linkOrText(url, 'proof')).join(', ');
-      out.push(`<div><strong>${h(repair.id)}: ${h(repair.title)}</strong><br>${h(repair.howText)}. Files: <span class="num">${h(repair.files.join(', ') || 'none named')}</span>.<br>Attempts: <span class="num">${repair.attempts}</span>. Branch: <span class="num">${h(repair.branch || 'none')}</span>. Cost: <span class="num">${formatUsd(repair.usd)}</span>.${proof !== '' ? ` ${proof}` : ''}</div>`);
-    }
-    out.push('</div></section>');
-  }
-  return out.join('');
-}
-
-function rivalsSection(facts: Facts): string {
-  const out = ['<section><h2>Pick one</h2>'];
-  if (facts.rivals.length === 0) out.push('<p class="quiet">No rivals needed a person.</p>');
-  for (const rival of facts.rivals) {
-    out.push(`<h3>${h(rival.aTitle || rival.a)} or ${h(rival.bTitle || rival.b)}</h3>`);
-    out.push(`<div class="pick"><div><small>${h(rival.a)}</small>${h(rival.aTitle || 'no title')}</div><div><small>${h(rival.b)}</small>${h(rival.bTitle || 'no title')}</div></div>`);
-    if (rival.why !== '') out.push(`<p>${h(rival.why)}</p>`);
-    if (rival.sentence !== '') out.push(`<p>Cross test: ${h(rival.sentence)}</p>`);
-  }
-  out.push('</section>');
-  return out.join('');
-}
-
-function leftOutSection(facts: Facts): string {
-  const out = ['<section><h2>Left out</h2>'];
-  if (facts.leftOut.length === 0) out.push('<p class="quiet">Nothing was left out.</p>');
-  else {
-    const count = facts.leftOut.length;
-    out.push(`<p>${count} ${plural(count, 'pull request was', 'pull requests were')} left at the platform.</p><div class="stack">`);
-    for (const item of facts.leftOut) {
-      out.push(`<div><strong>${pullLink(facts, Number(item.id)) !== '' ? pullLink(facts, Number(item.id)) : h(item.id)}: ${h(item.title)}</strong><br>${h(item.reason)}</div>`);
+      const nums = repair.id.split('+').filter((part) => part !== '').map((part) => (/^\d+$/.test(part) ? pullLink(facts, Number(part)) : h(part))).join(' and ');
+      const files = repair.files.length > 0 ? repair.files.map(h).join(', ') : 'none named';
+      const proof = repair.proofUrls.map((url) => linkOrText(url, proofLabel(url))).join(', ');
+      out.push(`<div><p><strong>${nums}</strong></p><p>${h(repair.who)}. Files: <span class="num">${files}</span>. Attempts: <span class="num">${repair.attempts}</span>. Cost: <span class="num">${formatUsd(repair.usd)}</span>.${proof === '' ? '' : ` Proof: ${proof}.`}</p></div>`);
     }
     out.push('</div>');
   }
@@ -158,80 +127,81 @@ function leftOutSection(facts: Facts): string {
   return out.join('');
 }
 
+function legendHtml(): string {
+  const nodes = NODE_LEGEND.map((item) => `<li><span class="legend-dot ${item.key}"></span>${h(item.label)}</li>`).join('');
+  const edges = EDGE_LEGEND.map((item) => `<li><span class="legend-line ${item.key}"></span>${h(item.label)}</li>`).join('');
+  return `<ul class="legend">${nodes}${edges}</ul>`;
+}
+
+function clashSection(facts: Facts): string {
+  const out = ['<section><h2>Clash map</h2>', `<p class="clash-summary">${h(clashSummary(facts))}</p>`];
+  out.push(clashMap(facts));
+  if (facts.clashes.length > 0) {
+    out.push(legendHtml());
+    const lines = facts.clashes.map((clash) => `<li>${h(clashLine(clash))}</li>`).join('');
+    const count = facts.clashes.length;
+    out.push(`<details class="pairs"><summary>All ${count} ${plural(count, 'clashing pair', 'clashing pairs')}</summary><ul>${lines}</ul></details>`);
+  }
+  out.push('</section>');
+  return out.join('');
+}
+
+function leftOutSection(facts: Facts): string {
+  const view = leftOutView(facts);
+  const out = ['<section><h2>Left out</h2>'];
+  if (view.total === 0) out.push('<p class="quiet">Nothing was left out.</p>');
+  else {
+    out.push(`<p>${view.total} ${plural(view.total, 'pull request was', 'pull requests were')} left out.</p>`);
+    for (const group of view.groups) {
+      const items = group.items.map((item) => {
+        const id = item.fact.id;
+        const title = item.fact.title !== '' && item.fact.title !== id ? `: ${h(item.fact.title)}` : '';
+        const detail = item.detail === '' ? '' : item.fact.title !== '' && item.fact.title !== id ? `. ${h(item.detail)}` : `: ${h(item.detail)}`;
+        const link = /^\d+$/.test(id) ? pullLink(facts, Number(id)) : h(id);
+        return `<li>${link}${title}${detail}</li>`;
+      }).join('');
+      out.push(`<details class="group"${group.open ? ' open' : ''}><summary>${h(group.label)}: ${group.items.length}</summary><ul>${items}</ul></details>`);
+    }
+  }
+  out.push('</section>');
+  return out.join('');
+}
+
 function wrongSection(facts: Facts): string {
-  const out = ['<section><h2>What First Train itself got wrong</h2>'];
-  if (facts.errors.length === 0 && facts.refused.length === 0) {
-    out.push('<p class="quiet">First Train itself made no mistake this run.</p>');
-  }
-  for (const error of facts.errors) {
-    out.push(`<div class="mistake"><strong>${h(error.kind)}</strong><br>${h(error.message)}</div>`);
-  }
-  for (const refused of facts.refused) {
-    out.push(`<div class="mistake"><strong>Repair ${h(refused.id)}, attempt ${refused.attempt}</strong><br>${h(refused.rule)} in ${h(refused.file || 'unknown file')}. ${h(refused.detail)}</div>`);
+  const out = ['<section><h2>What went wrong</h2>'];
+  const items = wrongItems(facts);
+  if (items.length === 0) out.push('<p class="quiet">Nothing went wrong this run.</p>');
+  else {
+    out.push('<div class="stack">');
+    for (const item of items) out.push(`<div class="mistake"><p>${h(item.text)}</p></div>`);
+    out.push('</div>');
   }
   out.push('</section>');
   return out.join('');
 }
 
 function numbersSection(facts: Facts): string {
-  const items: string[] = [];
-  items.push(`Queue: <span class="num">${facts.queue.open}</span> open, <span class="num">${facts.queue.read}</span> read, <span class="num">${facts.queue.ready}</span> ready.`);
-  items.push(`Clashes: <span class="num">${facts.queue.clashPairs}</span> pairs, <span class="num">${facts.queue.clashingCars}</span> cars that clash with at least one other.`);
-  items.push(`Checks run: <span class="num">${facts.checksRun}</span>.`);
-  items.push(`Pull requests opened: <span class="num">${facts.pullsOpened}</span>. Pull requests closed: <span class="num">${facts.pullsClosed}</span>.`);
-  items.push(`Rounds: <span class="num">${facts.rounds.total}</span>. Rounds with nothing new: <span class="num">${facts.rounds.nothingNew}</span>.`);
-  items.push(`Restarts: <span class="num">${facts.restarts}</span>. Hours running: <span class="num">${facts.hoursRunning}</span>.`);
-  if (facts.gaps.length > 0) items.push(h(gapWords(facts)));
-  if (facts.longestSilence !== null) items.push(`Longest silence: <span class="num">${formatSeconds(facts.longestSilence.seconds)}</span>.`);
-  items.push(`Model spend: <span class="num">${formatUsd(facts.spend.total)}</span>.`);
-  for (const role of facts.spend.byRole) {
-    items.push(`${h(role.role)}: <span class="num">${formatUsd(role.usd)}</span>, <span class="num">${role.tokensIn}</span> tokens in, <span class="num">${role.tokensOut}</span> tokens out, <span class="num">${role.calls}</span> calls.`);
-  }
-  return `<section><h2>The numbers</h2><ul>${items.map((item) => `<li>${item}</li>`).join('')}</ul></section>`;
-}
-
-function whereSection(facts: Facts): string {
-  const rows: string[] = [];
-  const add = (label: string, seqs: Array<number | null | undefined>): void => {
-    const clean = seqs.filter((seq): seq is number => typeof seq === 'number' && seq > 0);
-    if (clean.length > 0) rows.push(`<li>${h(label)}: ledger lines <span class="num">${clean.join(', ')}</span></li>`);
-  };
-  add('started and ended', [facts.started?.seq, facts.ended?.seq]);
-  add('restarts', [facts.restartsSeq]);
-  add('longest silence', [facts.longestSilence?.fromSeq, facts.longestSilence?.toSeq]);
-  add('clock gaps', facts.gaps.map((gap) => gap.seq));
-  add('rounds', facts.rounds.seqs);
-  add('queue and clashes', [facts.queue.seq]);
-  add('train', [facts.train?.seq]);
-  add('checks', [facts.checksSeq, facts.train?.seq]);
-  add('repairs', facts.repairs.map((item) => item.seq));
-  add('rivals', facts.rivals.map((item) => item.seq));
-  add('left out', facts.leftOut.map((item) => item.seq));
-  add('refused repairs', facts.refused.map((item) => item.seq));
-  add('pull requests opened', facts.pullsOpenedSeqs);
-  add('pull requests closed', facts.pullsClosedSeqs);
-  add('model spend', facts.spend.byRole.flatMap((role) => role.seqs));
-  add('errors', facts.errors.map((item) => item.seq));
-  return `<section><h2>How each number can be checked</h2><ul>${rows.join('')}</ul></section>`;
+  const rows = numberRows(facts).map((row) => `<dt>${h(row.label)}</dt><dd>${h(row.value)}</dd>`).join('');
+  return `<section><h2>The numbers</h2><dl class="numbers">${rows}</dl><p class="source">${h(sourceLine(facts))}</p></section>`;
 }
 
 export function renderHtml(facts: Facts, words: HtmlWords): string {
   const body = [
     headerSection(facts, words),
     trainSection(facts),
-    clashSection(facts),
+    decisionsSection(facts),
     repairsSection(facts),
-    rivalsSection(facts),
+    clashSection(facts),
     leftOutSection(facts),
     wrongSection(facts),
     numbersSection(facts),
-    whereSection(facts),
   ].join('\n');
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>${h(words.headline)}</title>
 <style>${CSS}</style>
 </head>

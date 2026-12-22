@@ -96,7 +96,10 @@ export async function lookStep(
   });
   const { fetched, failed } = await fetchReady(ctx, split.ready);
   await holdShas(ctx, baseSha, fetched);
-  const notReady = [...split.notReady, ...failed].sort((a, b) => a.number - b.number);
+  const titles = new Map(pulls.map((pull) => [pull.number, pull.title]));
+  const notReady = [...split.notReady, ...failed]
+    .map((item) => ({ ...item, title: titles.get(item.number) ?? '' }))
+    .sort((a, b) => a.number - b.number);
   const map = await mapClashes({
     repo: ctx.git,
     baseSha,
@@ -128,7 +131,12 @@ export async function lookStep(
     open: total,
     read: pulls.length,
     ready: fetched.length,
-    pulls: fetched.map((pull) => ({ number: pull.number, title: pull.title, headSha: pull.headSha })),
+    pulls: fetched.map((pull) => ({
+      number: pull.number,
+      title: pull.title,
+      author: pull.author,
+      headSha: pull.headSha,
+    })),
     notReady,
     clashesWithBase,
     pairsTested: map.pairsTested,

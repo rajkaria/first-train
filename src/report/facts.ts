@@ -1,24 +1,27 @@
 import type { Entry } from '../ledger/ledger.js';
 import { readErrors, readPulls, readRefused, readSpend, readTimes, readWords, markRepaired } from './facts-counts.js';
+import { readDecisions } from './facts-decisions.js';
 import { str } from './facts-helpers.js';
 import { readLeftOut, readRivals } from './facts-people.js';
-import { readQueue, readRepairs, readTrain, titlesOf } from './facts-train.js';
+import { readRepairs } from './facts-repairs.js';
+import { readTitleMaps } from './facts-titles.js';
+import { readBase, readQueue, readTrain, readTrainReason } from './facts-train.js';
 import type { Facts } from './facts-types.js';
 
 export type * from './facts-types.js';
 
 export function readFacts(entries: readonly Entry[], options: { queue: string; repo: string }): Facts {
-  const titles = titlesOf(entries);
+  const titleMaps = readTitleMaps(entries);
   const times = readTimes(entries);
   const { queue, clashes } = readQueue(entries);
-  const train = readTrain(entries, options.queue, titles);
-  const repairs = readRepairs(entries, titles, options.queue);
-  const rivals = readRivals(entries, titles);
+  const train = readTrain(entries, options.queue, titleMaps.titles, titleMaps.authors);
+  const repairs = readRepairs(entries, titleMaps.titles, options.queue);
+  const rivals = readRivals(entries, titleMaps.titles);
   const onTrain = new Set<number>();
   if (train !== null) {
     for (const car of train.cars) for (const number of car.numbers) onTrain.add(number);
   }
-  const leftOut = readLeftOut(entries, titles, rivals).filter(
+  const leftOut = readLeftOut(entries, titleMaps.titles, rivals).filter(
     (item) => item.numbers.length === 0 || !item.numbers.every((number) => onTrain.has(number)),
   );
   markRepaired(clashes, repairs);
@@ -27,6 +30,7 @@ export function readFacts(entries: readonly Entry[], options: { queue: string; r
   const errors = readErrors(entries);
   const words = readWords(entries);
   const run = str(entries[0]?.run);
+  const decisions = readDecisions(entries, titleMaps.titles, rivals, onTrain);
   const empty =
     train === null &&
     queue.ready === 0 &&
@@ -35,11 +39,16 @@ export function readFacts(entries: readonly Entry[], options: { queue: string; r
     run,
     queueRepo: options.queue,
     repo: options.repo,
+    base: readBase(entries),
+    titles: Object.fromEntries(titleMaps.titles),
+    authors: Object.fromEntries(titleMaps.authors),
     ...times,
     running: times.started !== null && times.ended === null,
     queue,
     clashes: clashes.map((clash) => ({ ...clash })),
     train,
+    trainReason: readTrainReason(entries),
+    decisions,
     repairs,
     rivals,
     leftOut,
@@ -52,6 +61,7 @@ export function readFacts(entries: readonly Entry[], options: { queue: string; r
     pullsClosed: pulled.closed,
     pullsClosedSeqs: pulled.closedSeqs,
     spend,
+    questionsToModels: spend.byRole.reduce((sum, role) => sum + role.calls, 0),
     errors,
     words,
     empty,

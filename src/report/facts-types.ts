@@ -27,6 +27,28 @@ export interface TrainCarFact {
   id: string;
   numbers: number[];
   title: string;
+  author: string;
+  how: string;
+}
+
+export interface CrossTableFact {
+  a: string;
+  b: string;
+  codeATestsA: string;
+  codeATestsB: string;
+  codeBTestsA: string;
+  codeBTestsB: string;
+}
+
+export interface DecisionFact {
+  id: string;
+  a: string;
+  b: string;
+  aTitle: string;
+  bTitle: string;
+  reason: string;
+  cross: CrossTableFact | null;
+  seq: number;
 }
 
 export interface CheckFact {
@@ -53,6 +75,7 @@ export interface RepairFact {
   reason: string;
   how: string;
   howText: string;
+  who: string;
   files: string[];
   attempts: number;
   proofUrls: string[];
@@ -109,6 +132,9 @@ export interface Facts {
   run: string;
   queueRepo: string;
   repo: string;
+  base: string;
+  titles: Record<string, string>;
+  authors: Record<string, string>;
   started: { at: string; seq: number } | null;
   ended: { at: string; kind: string; seq: number } | null;
   running: boolean;
@@ -122,6 +148,8 @@ export interface Facts {
   queue: QueueFacts;
   clashes: ClashFact[];
   train: TrainFacts | null;
+  trainReason: { outcome: string; reason: string; seq: number } | null;
+  decisions: DecisionFact[];
   repairs: RepairFact[];
   rivals: RivalFact[];
   leftOut: LeftOutFact[];
@@ -134,6 +162,7 @@ export interface Facts {
   pullsClosed: number;
   pullsClosedSeqs: number[];
   spend: { total: number; byRole: RoleSpend[] };
+  questionsToModels: number;
   errors: ErrorFact[];
   words: { headline: string; text: string; from: string } | null;
   empty: boolean;

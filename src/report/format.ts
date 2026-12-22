@@ -42,10 +42,51 @@ export function formatSeconds(seconds: number): string {
   return `${String(seconds)} seconds`;
 }
 
-export function gapWords(facts: Facts): string {
+export function gapText(facts: Facts): string {
   const count = facts.gaps.length;
   const gaps = plural(count, 'gap', 'gaps');
-  return `Clock gaps: ${count} ${gaps}, ${facts.gapSeconds} seconds in all. The computer slept through them, and the hours running leave them out.`;
+  const base = `${count} ${gaps}, ${facts.gapSeconds} seconds in all.`;
+  if (count === 0) return base;
+  return `${base} The computer slept through them, and the hours running leave them out.`;
+}
+
+export function formatWhen(at: string): string {
+  const match = at.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::(\d{2}))?/);
+  if (match === null) return at;
+  const time = match[3] === undefined ? match[2]! : `${match[2]}:${match[3]}`;
+  return `${match[1]} ${time} UTC`;
+}
+
+export function plainSentence(text: string): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (clean === '') return '';
+  const first = clean[0]!.toUpperCase() + clean.slice(1);
+  return /[.!?]$/.test(first) ? first : `${first}.`;
+}
+
+export function firstSentence(text: string): string {
+  const clean = plainSentence(text);
+  const end = clean.indexOf('. ');
+  return end === -1 ? clean : clean.slice(0, end + 1);
+}
+
+export function sentenceCount(text: string): number {
+  return (text.match(/[.!?](?:\s|$)/g) ?? []).length;
+}
+
+export function usableWords(words: ReportWords | null): words is ReportWords {
+  if (words === null || words.headline.trim() === '' || words.text.trim() === '') return false;
+  const count = sentenceCount(words.text.trim());
+  return count >= 1 && count <= 2;
+}
+
+export function capWords(text: string, max: number): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (clean.length <= max) return clean;
+  const cut = clean.slice(0, Math.max(1, max - 3));
+  const space = cut.lastIndexOf(' ');
+  const base = (space > 0 ? cut.slice(0, space) : cut).replace(/[\s,;:.-]+$/, '');
+  return `${base}...`;
 }
 
 export function defaultWords(facts: Facts): ReportWords {
@@ -59,7 +100,7 @@ export function defaultWords(facts: Facts): ReportWords {
   if (facts.running) {
     return {
       headline: 'The morning report',
-      text: 'This run is still running. The report shows what has happened so far.',
+      text: 'This run is still running. This is what has happened so far.',
       from: 'template',
     };
   }
@@ -71,7 +112,11 @@ export function defaultWords(facts: Facts): ReportWords {
       from: 'template',
     };
   }
-  return { headline: 'The morning report', text: 'No train is ready yet. The report shows what the night did.', from: 'template' };
+  return {
+    headline: 'The train did not leave',
+    text: 'Nothing is ready to merge. Here is what the night did and what needs a decision.',
+    from: 'template',
+  };
 }
 
 export function wordsFor(facts: Facts): ReportWords {

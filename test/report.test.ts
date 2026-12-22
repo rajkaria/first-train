@@ -4,8 +4,11 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Entry } from '../src/ledger/ledger.js';
 import { readFacts } from '../src/report/facts.js';
+import { defaultWords } from '../src/report/format.js';
 import { renderHtml } from '../src/report/html.js';
 import { renderMarkdown } from '../src/report/markdown.js';
+import { hasRuleSentence } from '../src/report/rules.js';
+import { decisionCards } from '../src/report/view.js';
 import { runReportCommand } from '../src/commands/report.js';
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -225,17 +228,18 @@ describe('morning report', () => {
     const md = renderMarkdown(facts, words);
     const html = renderHtml(facts, words);
     expect(md).toContain('# The morning report');
-    expect(md).toContain('## 3 pull requests can land now');
+    expect(md).toContain('## On the train');
+    expect(md).toContain('## You decide');
+    expect(md).toContain('## What was repaired');
     expect(md).toContain('## Clash map');
-    expect(md).toContain('## Repaired pairs');
-    expect(md).toContain('## Pick one');
     expect(md).toContain('## Left out');
-    expect(md).toContain('## What First Train itself got wrong');
+    expect(md).toContain('## What went wrong');
     expect(md).toContain('## The numbers');
-    expect(md).toContain('## How each number can be checked');
-    expect(md).toContain('left at the platform');
-    expect(html).toContain('Open the train pull request');
+    expect(md).toContain('left out');
+    expect(html).toContain('Review the train');
+    expect(html).toContain('first-train/abc123def456');
     expect(html).toContain('<svg');
+    expect(html).toContain('edge repaired');
     expect(html).toContain('The numbers');
     expect(md).not.toMatch(/https?:\/\/github\.com/);
     expect(md).not.toMatch(/#\d/);
@@ -300,12 +304,15 @@ describe('morning report', () => {
     const words = { headline: 'The morning report', text: 'Work went on.' };
     const md = renderMarkdown(facts, words);
     const html = renderHtml(facts, words);
-    expect(md).toContain('code can join these');
-    expect(md).toContain('Clock gaps: 1 gap, 600 seconds');
+    expect(md).toContain('can join the lists');
+    expect(md).toContain('1 gap, 600 seconds');
     expect(md).toContain('computer slept');
     expect(md).toContain('49.5% of the new lines are copies, the limit is 3%');
-    expect(html).toContain('code can join these');
+    expect(html).toContain('can join the lists');
     expect(html).toContain('computer slept');
+    expect(html).toContain('edge soft');
+    expect(html).toContain('<details class="group" open><summary>Quality gate: 1</summary>');
+    expect(md).toContain('<details open><summary>Quality gate: 1</summary>');
   });
 
   it('keeps hostile titles harmless in both outputs', () => {
@@ -344,6 +351,77 @@ describe('morning report', () => {
     const words = { headline: 'Still here', text: 'Work goes on.' };
     expect(renderMarkdown(facts, words)).toContain('This run is still running.');
     expect(renderHtml(facts, words)).toContain('This run is still running.');
+  });
+
+  it('turns refused repairs into plain sentences', () => {
+    const facts = readFacts(fullLedger(), { queue: 'owner/repo', repo: 'owner/repo' });
+    const md = renderMarkdown(facts, { headline: 'Report', text: 'Text.' });
+    expect(md).toContain('Repair of 40 and 41, attempt 1, was refused');
+    expect(md).not.toContain('one-side-dropped in');
+  });
+
+  it('has a sentence for every rule in the Inspector', async () => {
+    const source = await readFile(new URL('../src/repair/inspect.ts', import.meta.url), 'utf8');
+    const rules = [...source.matchAll(/add\('([a-z-]+)'/g)].map((match) => match[1]!);
+    expect(rules.length).toBeGreaterThan(0);
+    for (const rule of new Set(rules)) expect(hasRuleSentence(rule), rule).toBe(true);
+    expect(hasRuleSentence('checks-or-gate')).toBe(true);
+  });
+
+  it('renders the one-round fixture in the new order and compares every number', async () => {
+    const text = await readFile(new URL('./fixtures/ride-1.jsonl', import.meta.url), 'utf8');
+    const entries = text.trim().split('\n').map((line) => JSON.parse(line) as Entry);
+    const facts = readFacts(entries, { queue: 'open-circle/valibot', repo: 'rajkaria/valibot' });
+    expect(facts.run).toBe('ride-1');
+    expect(facts.train).toBeNull();
+    expect(facts.trainReason?.reason).toContain('17.6% of the new lines are copies');
+    expect(facts.decisions).toHaveLength(4);
+    expect(facts.leftOut).toHaveLength(49);
+    const words = defaultWords(facts);
+    const md = renderMarkdown(facts, words);
+    const html = renderHtml(facts, words);
+    expect(md.split('\n').length).toBeLessThan(200);
+    const next = 'No train is ready. The quality gate failed: 17.6% of the new lines are copies, the limit is 3%.';
+    expect(md).toContain(next);
+    expect(html).toContain(next);
+    expect(md).toMatch(/Clashes with main: 26/);
+    expect(md).toMatch(/Draft: 9/);
+    expect(md).toMatch(/Checks failed: 6/);
+    expect(md).toContain('<details open><summary>Clashes with main: 26</summary>');
+    expect(md).not.toContain('<details open><summary>Draft: 9</summary>');
+    expect(md).not.toContain('1111: 1111');
+    expect(html).not.toContain('1111: 1111');
+    expect(md).toContain('| code of 1527 | passes | fails 2 |');
+    for (const card of decisionCards(facts)) {
+      expect(card.reason.length).toBeLessThanOrEqual(240);
+      expect(card.reason).not.toContain('\n');
+    }
+    expect(md).toContain('Repair of 1648 and 1741, attempt 1, was refused: the lines of 1648 were missing in packages/to-json-schema/README.md.');
+    expect(md).toContain('54 pairs clash. 40 of 59 ready pull requests are in at least one.');
+    expect(md).toContain('and 2 more');
+    expect(html.match(/<svg /g)).toHaveLength(5);
+    expect(html.match(/<title>[^<]+<\/title>/g)?.length ?? 0).toBeGreaterThanOrEqual(40);
+    const mdNumbers = outputNumbers(md);
+    const htmlNumbers = outputNumbers(visibleHtml(html));
+    expect([...new Set(htmlNumbers)].sort()).toEqual([...new Set(mdNumbers)].sort());
+  });
+
+  it('takes titles from the newest round.looked for every number', () => {
+    const entries = [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', {
+        open: 2, read: 2, ready: [{ number: 5, title: 'Old title' }],
+        notReady: [{ number: 6, reason: 'draft', title: 'Old draft' }], clashes: [],
+      }),
+      entry(3, '2024-01-01T22:02:00.000Z', 'round.looked', {
+        open: 2, read: 2, ready: [{ number: 5, title: 'New title' }],
+        notReady: [{ number: 6, reason: 'draft', title: 'New draft' }], clashes: [],
+      }),
+    ];
+    const facts = readFacts(entries, { queue: 'owner/repo', repo: 'owner/repo' });
+    expect(facts.titles['5']).toBe('New title');
+    expect(facts.leftOut.find((item) => item.id === '6')?.title).toBe('New draft');
+    expect(renderMarkdown(facts, { headline: 'Report', text: 'Text.' })).not.toContain('Old draft');
   });
 
   it('writes report files and remembers the opening words', async () => {

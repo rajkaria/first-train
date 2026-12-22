@@ -127,7 +127,7 @@ function addLeftOut(
   const title =
     titles.get(id) ||
     (numbers.length > 0 ? (titles.get(String(numbers[0])) ?? '') : '') ||
-    id;
+    '';
   for (const number of numbers) {
     const key = String(number);
     if (!map.has(key)) {
@@ -135,7 +135,7 @@ function addLeftOut(
     }
   }
   if (numbers.length === 0) {
-    map.set(id, { id, numbers: [], title: titles.get(id) || id, reason, seq });
+    map.set(id, { id, numbers: [], title: titles.get(id) || '', reason, seq });
   }
 }
 

@@ -5,7 +5,7 @@ import type { Context } from '../context.js';
 import type { Ledger } from '../ledger/ledger.js';
 import { announce } from '../crew/conductor.js';
 import { readFacts, type Facts } from './facts.js';
-import { conductorFacts, defaultWords, type ReportWords } from './format.js';
+import { conductorFacts, defaultWords, usableWords, type ReportWords } from './format.js';
 import { renderHtml } from './html.js';
 import { renderMarkdown } from './markdown.js';
 
@@ -50,7 +50,7 @@ export async function ensureWords(input: {
   allowModel?: boolean;
 }): Promise<ReportWords> {
   const stored = input.facts.words;
-  if (stored !== null && stored.headline !== '' && stored.text !== '') {
+  if (usableWords(stored)) {
     return { headline: stored.headline, text: stored.text, from: stored.from };
   }
   let words = defaultWords(input.facts);
@@ -64,7 +64,8 @@ export async function ensureWords(input: {
       },
       conductorFacts(input.facts),
     );
-    if (announced.from === 'agent') {
+    const candidate = { headline: announced.headline, text: announced.text, from: 'agent' };
+    if (announced.from === 'agent' && usableWords(candidate)) {
       words = { headline: announced.headline, text: announced.text, from: 'agent' };
     }
   }

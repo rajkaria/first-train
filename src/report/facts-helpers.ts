@@ -16,6 +16,10 @@ export function num(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
 
+export function roundUsd(value: number): number {
+  return Number(value.toFixed(4));
+}
+
 export function strings(value: unknown): string[] {
   return arr(value).map((item) => str(item)).filter((item) => item !== '');
 }

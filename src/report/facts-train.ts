@@ -1,33 +1,24 @@
 import type { Entry } from '../ledger/ledger.js';
 import { arr, carId, idNumbers, num, obj, str, strings, type Obj } from './facts-helpers.js';
-import type { CheckFact, ClashFact, QueueFacts, RepairFact, TrainCarFact, TrainFacts } from './facts-types.js';
+import type { CheckFact, ClashFact, QueueFacts, TrainCarFact, TrainFacts } from './facts-types.js';
 
-export function titlesOf(entries: readonly Entry[]): Map<string, string> {
-  const titles = new Map<string, string>();
-  const add = (number: unknown, title: unknown): void => {
-    const key = str(number);
-    const text = str(title);
-    if (key !== '' && text !== '') titles.set(key, text);
-  };
-  for (const entry of entries) {
-    for (const key of ['ready', 'pulls', 'cars', 'items']) {
-      for (const item of arr(entry[key])) {
-        const record = obj(item);
-        if (record === null) continue;
-        add(record.number, record.title);
-        add(record.id, record.title);
-      }
-    }
-    const car = obj(entry.car);
-    if (car !== null) {
-      add(car.id, car.title);
-      for (const number of arr(car.numbers)) add(number, car.title);
-    }
-    const proof = obj(entry.proof);
-    if (proof !== null) add(proof.pull, entry.title);
-    if (typeof entry.number === 'number' && typeof entry.title === 'string') add(entry.number, entry.title);
+export function readBase(entries: readonly Entry[]): string {
+  let latest: Entry | null = null;
+  for (const entry of entries) if (entry.kind === 'round.looked') latest = entry;
+  const base = latest === null ? '' : str(latest.base);
+  return base === '' ? 'main' : base;
+}
+
+export function readTrainReason(entries: readonly Entry[]): { outcome: string; reason: string; seq: number } | null {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index]!;
+    if (entry.kind !== 'train.done' && entry.kind !== 'round.done') continue;
+    const outcome = str(entry.outcome);
+    if (outcome === 'ready') continue;
+    const reason = str(entry.reason);
+    if (reason !== '') return { outcome, reason, seq: entry.seq };
   }
-  return titles;
+  return null;
 }
 
 function lookObj(entry: Entry): Obj {
@@ -134,29 +125,62 @@ function readGate(entries: readonly Entry[], train: { sha: string; pull: number 
   };
 }
 
-function trainCars(raw: Obj, titles: Map<string, string>): TrainCarFact[] {
-  const cars: TrainCarFact[] = [];
-  const list = arr(raw.cars);
-  if (list.length > 0) {
-    for (const item of list) {
-      const record = obj(item);
-      if (record === null) continue;
-      const id = carId(record);
-      const nums = arr(record.numbers).map(num).filter((n) => n > 0);
-      cars.push({
-        id,
-        numbers: nums.length > 0 ? nums : idNumbers(id),
-        title: str(record.title) || titles.get(id) || str(record.title),
-      });
-    }
-    return cars;
+interface CarMaps {
+  titles: Map<string, string>;
+  authors: Map<string, string>;
+  joined: Set<string>;
+}
+
+function carAuthor(numbers: readonly number[], authors: Map<string, string>): string {
+  const names: string[] = [];
+  for (const number of numbers) {
+    const name = authors.get(String(number)) ?? '';
+    if (name !== '' && !names.includes(name)) names.push(name);
   }
+  return names.join(' and ');
+}
+
+function carHow(id: string, numbers: readonly number[], joined: Set<string>): string {
+  if (joined.has(id)) return 'list joined';
+  if (numbers.length > 1) return `repaired with ${numbers.slice(1).join(' and ')}`;
+  return 'clean';
+}
+
+function carTitle(id: string, numbers: readonly number[], raw: string, titles: Map<string, string>): string {
+  const named = numbers.map((number) => titles.get(String(number)) ?? '').filter((item) => item !== '');
+  if (named.length > 0) return named.join(' / ');
+  if (raw !== '') return raw;
+  return titles.get(id) ?? '';
+}
+
+function trainCars(raw: Obj, maps: CarMaps): TrainCarFact[] {
+  const cars: TrainCarFact[] = [];
+  for (const item of arr(raw.cars)) {
+    const record = obj(item);
+    if (record === null) continue;
+    const id = carId(record);
+    const nums = arr(record.numbers).map(num).filter((n) => n > 0);
+    const numbers = nums.length > 0 ? nums : idNumbers(id);
+    cars.push({
+      id,
+      numbers,
+      title: carTitle(id, numbers, str(record.title), maps.titles),
+      author: carAuthor(numbers, maps.authors),
+      how: carHow(id, numbers, maps.joined),
+    });
+  }
+  if (cars.length > 0) return cars;
   for (const item of arr(raw.ids)) {
     const id = carId(item);
     if (id === '') continue;
     const numbers = idNumbers(id);
-    const fallback = numbers.length > 0 ? (titles.get(String(numbers[0])) ?? '') : '';
-    cars.push({ id, numbers, title: titles.get(id) || fallback || id });
+    cars.push({
+      id,
+      numbers,
+      title: carTitle(id, numbers, '', maps.titles),
+      author: carAuthor(numbers, maps.authors),
+      how: carHow(id, numbers, maps.joined),
+    });
   }
   return cars;
 }
@@ -175,7 +199,12 @@ function closedPulls(entries: readonly Entry[], afterSeq: number): Set<number> {
   return closed;
 }
 
-export function readTrain(entries: readonly Entry[], queue: string, titles: Map<string, string>): TrainFacts | null {
+export function readTrain(
+  entries: readonly Entry[],
+  queue: string,
+  titles: Map<string, string>,
+  authors: Map<string, string>,
+): TrainFacts | null {
   let latest: Entry | null = null;
   for (const entry of entries) {
     if (entry.kind !== 'train.done' || entry.outcome !== 'ready') continue;
@@ -194,7 +223,11 @@ export function readTrain(entries: readonly Entry[], queue: string, titles: Map<
   const pull = num(latest.pull);
   const givenUrl = str(latest.pullUrl) || str(latest.url);
   const pullUrl = givenUrl || (pull > 0 ? `https://github.com/${queue}/pull/${pull}` : '');
-  const cars = trainCars(latest, titles);
+  const joined = new Set<string>();
+  for (const entry of entries) {
+    if (entry.seq <= latest.seq && entry.kind === 'train.joined') joined.add(carId(entry.car));
+  }
+  const cars = trainCars(latest, { titles, authors, joined });
   return {
     branch,
     sha,
@@ -205,75 +238,4 @@ export function readTrain(entries: readonly Entry[], queue: string, titles: Map<
     gate: readGate(entries, { sha, pull }),
     seq: latest.seq,
   };
-}
-
-function proofUrls(entries: readonly Entry[], proof: Obj | null): string[] {
-  const urls: string[] = [];
-  const add = (url: string): void => {
-    if (url !== '' && !urls.includes(url)) urls.push(url);
-  };
-  if (proof !== null) {
-    add(str(proof.pullUrl));
-    add(str(proof.url));
-    const sha = str(proof.sha);
-    const branch = str(proof.branch);
-    for (const entry of entries) {
-      if (entry.kind !== 'checks.done') continue;
-      if ((sha !== '' && entry.sha === sha) || (branch !== '' && entry.branch === branch)) {
-        add(str(entry.runUrl));
-        add(str(entry.pullUrl));
-      }
-    }
-  }
-  return urls;
-}
-
-function howText(how: string): string {
-  if (how === 'lists') return 'Code kept both lists';
-  if (how === 'tirion') return 'Tirion wrote the repair';
-  if (how === 'lists+tirion') return 'Code kept both lists, then Tirion wrote the rest';
-  return 'No repair was made';
-}
-
-export function readRepairs(entries: readonly Entry[], titles: Map<string, string>, queue: string): RepairFact[] {
-  const byId = new Map<string, Entry>();
-  for (const entry of entries) {
-    if (entry.kind !== 'repair.done') continue;
-    byId.set(str(entry.id), entry);
-  }
-  const repairs: RepairFact[] = [];
-  for (const entry of byId.values()) {
-    const id = str(entry.id);
-    const car = obj(entry.car);
-    const proof = obj(entry.proof);
-    const proofPull = num(proof?.pull);
-    const proofBranch = str(proof?.branch);
-    const urls = proofUrls(entries, proof);
-    const pullUrl = str(proof?.pullUrl);
-    if (pullUrl === '' && proofPull > 0) urls.unshift(`https://github.com/${queue}/pull/${proofPull}`);
-    const attempts = Array.isArray(entry.attempts) ? entry.attempts.length : num(entry.attempts);
-    const numbers = idNumbers(id);
-    const title =
-      str(car?.title) ||
-      str(entry.title) ||
-      (numbers.length > 1 ? `Repair the clash between ${numbers[0]} and ${numbers[1]}` : id) ||
-      titles.get(id) ||
-      id;
-    repairs.push({
-      id,
-      title,
-      outcome: str(entry.outcome),
-      reason: str(entry.reason),
-      how: str(entry.how),
-      howText: howText(str(entry.how)),
-      files: strings(entry.files),
-      attempts,
-      proofUrls: urls.filter((url) => url !== ''),
-      branch: proofBranch || str(entry.branch),
-      usd: num(entry.usd) || num(car?.usd),
-      seq: entry.seq,
-    });
-  }
-  repairs.sort((a, b) => a.seq - b.seq);
-  return repairs;
 }

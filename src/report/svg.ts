@@ -1,5 +1,21 @@
-import type { ClashFact } from './facts.js';
+import type { ClashFact, Facts } from './facts.js';
 import { escapeHtml } from './format.js';
+
+const NODE_RADIUS = 17;
+const GAP = 8;
+
+export const NODE_LEGEND = [
+  { key: 'state-train', label: 'On the train' },
+  { key: 'state-decide', label: 'Needs a person' },
+  { key: 'state-left', label: 'Left out' },
+  { key: 'state-wait', label: 'Waiting' },
+];
+
+export const EDGE_LEGEND = [
+  { key: 'edge clash', label: 'Clash' },
+  { key: 'edge soft', label: 'Code can join the lists' },
+  { key: 'edge repaired', label: 'Repaired' },
+];
 
 function endpoints(clashes: readonly ClashFact[]): string[] {
   const nodes: string[] = [];
@@ -11,56 +27,128 @@ function endpoints(clashes: readonly ClashFact[]): string[] {
   return nodes;
 }
 
-function point(node: string, nodes: readonly string[], radius: number): { x: number; y: number } {
-  const index = Math.max(0, nodes.indexOf(node));
-  const angle = (Math.PI * 2 * index) / Math.max(1, nodes.length) - Math.PI / 2;
-  return {
-    x: Number((210 + radius * Math.cos(angle)).toFixed(1)),
-    y: Number((210 + radius * Math.sin(angle)).toFixed(1)),
-  };
+function components(clashes: readonly ClashFact[]): string[][] {
+  const adjacent = new Map<string, Set<string>>();
+  for (const node of endpoints(clashes)) adjacent.set(node, new Set());
+  for (const clash of clashes) {
+    adjacent.get(clash.a)!.add(clash.b);
+    adjacent.get(clash.b)!.add(clash.a);
+  }
+  const seen = new Set<string>();
+  const groups: string[][] = [];
+  for (const node of adjacent.keys()) {
+    if (seen.has(node)) continue;
+    const stack = [node];
+    seen.add(node);
+    const group: string[] = [];
+    while (stack.length > 0) {
+      const current = stack.pop()!;
+      group.push(current);
+      for (const next of adjacent.get(current) ?? []) {
+        if (!seen.has(next)) {
+          seen.add(next);
+          stack.push(next);
+        }
+      }
+    }
+    group.sort((a, b) => Number(a) - Number(b) || a.localeCompare(b));
+    groups.push(group);
+  }
+  groups.sort((a, b) => b.length - a.length || Number(a[0]) - Number(b[0]));
+  return groups;
 }
 
-export function clashSvg(clashes: readonly ClashFact[], after: boolean): string {
-  const nodes = endpoints(clashes);
-  if (nodes.length === 0) {
+interface Point {
+  x: number;
+  y: number;
+}
+
+function ringRadius(count: number): number {
+  if (count <= 1) return 0;
+  const minimum = (2 * NODE_RADIUS + GAP) / (2 * Math.sin(Math.PI / count));
+  return Math.max(NODE_RADIUS * 1.5, minimum);
+}
+
+function positions(nodes: readonly string[]): { points: Map<string, Point>; size: number } {
+  const radius = ringRadius(nodes.length);
+  const size = Math.ceil(2 * (radius + NODE_RADIUS + 4));
+  const center = size / 2;
+  const points = new Map<string, Point>();
+  for (let index = 0; index < nodes.length; index += 1) {
+    const angle = (Math.PI * 2 * index) / Math.max(1, nodes.length) - Math.PI / 2;
+    points.set(nodes[index]!, {
+      x: Number((center + radius * Math.cos(angle)).toFixed(1)),
+      y: Number((center + radius * Math.sin(angle)).toFixed(1)),
+    });
+  }
+  return { points, size };
+}
+
+function edgeClass(clash: ClashFact): string {
+  if (clash.repaired) return 'edge repaired';
+  if (clash.soft === true) return 'edge soft';
+  return 'edge clash';
+}
+
+function nodeState(
+  number: string,
+  trainNumbers: ReadonlySet<string>,
+  decisionNumbers: ReadonlySet<string>,
+  leftNumbers: ReadonlySet<string>,
+): string {
+  if (trainNumbers.has(number)) return 'state-train';
+  if (decisionNumbers.has(number)) return 'state-decide';
+  if (leftNumbers.has(number)) return 'state-left';
+  return 'state-wait';
+}
+
+function groupSvg(
+  nodes: readonly string[],
+  clashes: readonly ClashFact[],
+  states: ReadonlyMap<string, string>,
+  titles: Record<string, string>,
+): string {
+  const { points, size } = positions(nodes);
+  const inside = clashes.filter((clash) => nodes.includes(clash.a) && nodes.includes(clash.b));
+  const lines = inside.map((clash) => {
+    const from = points.get(clash.a)!;
+    const to = points.get(clash.b)!;
+    return `<line class="${edgeClass(clash)}" x1="${from.x}" y1="${from.y}" x2="${to.x}" y2="${to.y}" />`;
+  });
+  const circles = nodes.map((node) => {
+    const at = points.get(node)!;
+    const state = states.get(node) ?? 'state-wait';
+    const title = titles[node] ?? `Pull request ${node}`;
+    return `<g class="node-group ${state}"><title>${escapeHtml(title)}</title><circle class="node" cx="${at.x}" cy="${at.y}" r="${NODE_RADIUS}" /><text class="node-text" x="${at.x}" y="${at.y}" text-anchor="middle" dominant-baseline="central">${escapeHtml(node)}</text></g>`;
+  });
+  const label = `Clash group of ${nodes.length} pull requests`;
+  return `<svg class="map" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${escapeHtml(label)}">${lines.join('')}${circles.join('')}</svg>`;
+}
+
+export function clashMap(facts: Facts): string {
+  if (facts.clashes.length === 0) {
     return '<p class="quiet">No pull requests clash on this base.</p>';
   }
-  const lines: string[] = [];
-  for (const clash of clashes) {
-    const from = point(clash.a, nodes, 150);
-    const to = point(clash.b, nodes, 150);
-    const cls = clash.soft === true ? 'edge soft' : after && clash.repaired ? 'edge repaired' : 'edge';
-    lines.push(`<line class="${cls}" x1="${from.x}" y1="${from.y}" x2="${to.x}" y2="${to.y}" />`);
+  const trainNumbers = new Set<string>();
+  if (facts.train !== null) {
+    for (const car of facts.train.cars) for (const number of car.numbers) trainNumbers.add(String(number));
   }
-  const dots: string[] = [];
-  for (const node of nodes) {
-    const at = point(node, nodes, 150);
-    dots.push(
-      `<g><circle class="node" cx="${at.x}" cy="${at.y}" r="22" /><text x="${at.x}" y="${at.y}" text-anchor="middle" dominant-baseline="central">${escapeHtml(node)}</text></g>`,
-    );
+  const decisionNumbers = new Set<string>();
+  for (const decision of facts.decisions) {
+    decisionNumbers.add(decision.a);
+    decisionNumbers.add(decision.b);
   }
-  const label = after
-    ? 'Clash map after repairs. Dashed lines show pairs a repair resolved.'
-    : 'Clash map before repairs.';
-  return `<svg class="map" viewBox="0 0 420 420" role="img" aria-label="${escapeHtml(label)}">${lines.join('')}${dots.join('')}</svg>`;
+  const leftNumbers = new Set<string>();
+  for (const item of facts.leftOut) for (const number of item.numbers) leftNumbers.add(String(number));
+  const states = new Map<string, string>();
+  for (const node of endpoints(facts.clashes)) {
+    states.set(node, nodeState(node, trainNumbers, decisionNumbers, leftNumbers));
+  }
+  const groups = components(facts.clashes);
+  const parts = groups.map((nodes) => groupSvg(nodes, facts.clashes, states, facts.titles));
+  return `<div class="map-grid">${parts.join('')}</div>`;
 }
 
-export function clashList(clashes: readonly ClashFact[], after: boolean): string[] {
-  if (clashes.length === 0) return ['No pull requests clash on this base.'];
-  const lines: string[] = [];
-  for (const clash of clashes) {
-    const suffix = clash.files.length > 0 ? ` in ${clash.files.join(', ')}` : '';
-    if (after) {
-      const state = clash.soft === true ? 'code can join these' : clash.repaired ? 'repaired' : 'still clashes';
-      lines.push(`${clash.a} and ${clash.b}: ${state}${suffix}`);
-    } else {
-      const note = clash.soft === true ? ', code can join these' : '';
-      lines.push(`${clash.a} and ${clash.b}: clashes${suffix}${note}`);
-    }
-  }
-  return lines;
-}
-
-export function allClashNodes(clashes: readonly ClashFact[]): string[] {
+export function clashNodes(clashes: readonly ClashFact[]): string[] {
   return endpoints(clashes);
 }

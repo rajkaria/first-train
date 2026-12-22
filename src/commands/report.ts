@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadConfig, type Config } from '../config.js';
 import { openLedger, readLedger, type Entry } from '../ledger/ledger.js';
+import { usableWords } from '../report/format.js';
 import { readFacts } from '../report/facts.js';
 import { renderHtml } from '../report/html.js';
 import { renderMarkdown } from '../report/markdown.js';
@@ -182,7 +183,7 @@ export async function runReportCommand(args: readonly string[], io: ReportComman
   const modelKeys = keysFromEnv(env, config);
   const facts = readFacts(entries, { queue: config.queue, repo: config.repo });
   let words = facts.words;
-  if (words === null || words.headline === '' || words.text === '') {
+  if (!usableWords(words)) {
     let ledger;
     try {
       ledger = openLedger(ledgerFile, runId);
@@ -197,7 +198,7 @@ export async function runReportCommand(args: readonly string[], io: ReportComman
       }
     }
   }
-  if (words === null || words.headline === '' || words.text === '') {
+  if (!usableWords(words)) {
     const { defaultWords } = await import('../report/format.js');
     words = defaultWords(facts);
   }

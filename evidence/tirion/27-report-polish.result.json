@@ -1,0 +1,16 @@
+{
+  "task": "27-report-polish",
+  "model": "deepseek-flash",
+  "exit": 0,
+  "startedAt": "2026-12-22T14:21:03.130Z",
+  "seconds": 1712,
+  "usd": 0.128488,
+  "inputTokens": 13083362,
+  "outputTokens": 115477,
+  "tools": {
+    "calls": 109,
+    "successes": 102,
+    "errors": 3,
+    "denials": 0
+  }
+}

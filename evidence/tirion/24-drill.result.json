@@ -1,0 +1,16 @@
+{
+  "task": "24-drill",
+  "model": "deepseek-flash",
+  "exit": 0,
+  "startedAt": "2026-12-22T14:20:19.204Z",
+  "seconds": 1987,
+  "usd": 0.163409,
+  "inputTokens": 19390567,
+  "outputTokens": 135317,
+  "tools": {
+    "calls": 132,
+    "successes": 115,
+    "errors": 4,
+    "denials": 0
+  }
+}

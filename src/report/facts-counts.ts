@@ -1,5 +1,5 @@
 import type { Entry } from '../ledger/ledger.js';
-import { arr, idNumbers, num, obj, str } from './facts-helpers.js';
+import { arr, idNumbers, num, obj, roundUsd, str } from './facts-helpers.js';
 import type { ClashFact, ErrorFact, Facts, GapFact, RefusedFact, RepairFact, RoleSpend } from './facts-types.js';
 
 export function readRefused(entries: readonly Entry[]): RefusedFact[] {
@@ -51,8 +51,10 @@ export function readSpend(entries: readonly Entry[]): { total: number; byRole: R
     current.seqs.push(entry.seq);
     map.set(role, current);
   }
-  const byRole = [...map.values()].sort((a, b) => b.usd - a.usd || a.role.localeCompare(b.role));
-  const total = byRole.reduce((sum, item) => sum + item.usd, 0);
+  const byRole = [...map.values()]
+    .map((item) => ({ ...item, usd: roundUsd(item.usd) }))
+    .sort((a, b) => b.usd - a.usd || a.role.localeCompare(b.role));
+  const total = roundUsd(byRole.reduce((sum, item) => sum + item.usd, 0));
   return { total, byRole };
 }
 
@@ -113,6 +115,11 @@ export function readTimes(entries: readonly Entry[]): {
     if (entry.kind === 'night.done' || entry.kind === 'night.stopped') {
       ended = { at: entry.at, kind: entry.kind, seq: entry.seq };
     }
+  }
+  const hasRound = entries.some((entry) => entry.kind === 'round.done' || entry.kind === 'round.same');
+  if (ended === null && starts.length === 0 && hasRound) {
+    const last = entries[entries.length - 1];
+    if (last !== undefined) ended = { at: last.at, kind: last.kind, seq: last.seq };
   }
   const last = entries[entries.length - 1];
   const endTime = Date.parse(ended?.at ?? last?.at ?? '');
