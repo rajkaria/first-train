@@ -233,6 +233,28 @@ describe('agents', () => {
     expect(result.proof).toEqual([{ file: 'a.ts', line: '+shared fix' }]);
   });
 
+  it('names the pull requests by number and replaces PR A and PR B in the answer', async () => {
+    const diffA = 'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n+shared fix\n';
+    const diffB = 'diff --git a/b.ts b/b.ts\n--- a/b.ts\n+++ b/b.ts\n@@ -1 +1 @@\n+shared fix\n';
+    const { run, requests } = queueRun([
+      {
+        text: '{"kind":"same-fix","why":"PRs A and B fix it. PR A changes it and pull request B keeps it.","proof":[{"file":"a.ts","line":"+shared fix"}]}',
+      },
+    ]);
+    const { deps } = await makeDeps(run);
+
+    const result = await investigate(deps, {
+      a: { id: '7', title: 'Seven', diff: diffA },
+      b: { id: '9', title: 'Nine', diff: diffB },
+      files: ['a.ts', 'b.ts'],
+      failures: [],
+    });
+
+    expect(requests[0]?.instructions).toContain('named 7 and 9');
+    expect(requests[0]?.input).toContain('"7"');
+    expect(result.why).toBe('7 and 9 fix it. 7 changes it and 9 keeps it.');
+  });
+
   it('offers read-only diff tools for a long diff and reads only the given text', async () => {
     const longLine = 'x'.repeat(200);
     const lines = ['diff --git a/big.ts b/big.ts', '--- a/big.ts', '+++ b/big.ts'];

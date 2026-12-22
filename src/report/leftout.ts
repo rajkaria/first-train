@@ -29,7 +29,7 @@ function classify(reason: string, base: string): Kind {
   if (lower === 'no checks') return { key: 'no-checks', label: 'No checks', open: false };
   if (lower === 'targets another branch') return { key: 'other-branch', label: 'Targets another branch', open: false };
   if (lower.startsWith('github says it conflicts with ')) {
-    return { key: 'clash-main', label: `Clashes with ${base}`, open: true };
+    return { key: 'clash-main', label: `Clashes with ${base}`, open: false };
   }
   if (lower.startsWith('github has not worked out')) {
     return { key: 'merge-unknown', label: 'GitHub has not worked out if it merges', open: false };
@@ -39,6 +39,15 @@ function classify(reason: string, base: string): Kind {
   }
   if (lower.includes('quality gate') || lower.startsWith('it was left out')) {
     return { key: 'gate', label: 'Quality gate', open: true };
+  }
+  if (lower.startsWith('it fails with ')) {
+    return { key: 'crowd', label: 'Crowd', open: true };
+  }
+  if (lower.startsWith('it clashes with ') && lower.includes('when the checks run')) {
+    return { key: 'checks-together', label: 'Checks failed together', open: true };
+  }
+  if (lower.includes('nearly the same entry') || lower.startsWith('both make the same fix')) {
+    return { key: 'same-entry', label: 'Nearly the same entry', open: true };
   }
   return { key: `other:${lower}`, label: capWords(plainSentence(reason), 60), open: false };
 }

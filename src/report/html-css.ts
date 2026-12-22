@@ -16,7 +16,7 @@ ul{padding-left:20px}
 li{margin:4px 0}
 a{color:var(--accent)}
 .button{display:inline-block;margin:4px 0 6px;padding:12px 20px;background:var(--accent);color:var(--paper);font-weight:700;text-decoration:none;border-radius:2px}
-.next.none{border-left:3px solid var(--accent);padding:10px 0 10px 14px;margin:14px 0 4px}
+.next.none{border-left:3px solid var(--accent);padding:10px 0 10px 12px;margin:14px 0 4px}
 .next.none p{margin:0;font-weight:600}
 .branch{margin:4px 0 0;color:var(--muted)}
 .quiet{color:var(--muted)}
@@ -32,7 +32,8 @@ a{color:var(--accent)}
 .decide-card:first-of-type{border-top:0}
 .decide-card h3{margin:0 0 6px}
 .decide-card p{margin:0 0 10px}
-.or{color:var(--muted);font-weight:400}
+.or,.and{color:var(--muted);font-weight:400}
+.action{font-weight:600}
 .table-wrap{overflow-x:auto;margin:8px 0 4px}
 table.cross{border-collapse:collapse;font-size:.88rem;min-width:16rem}
 table.cross th,table.cross td{border:1px solid var(--rule);padding:5px 8px;text-align:left;font-weight:400}
@@ -67,7 +68,7 @@ table.cross thead th,table.cross tbody th{font-family:ui-monospace,SFMono-Regula
 details{margin:10px 0}
 summary{cursor:pointer;font-weight:600}
 details ul{margin-top:8px}
-.mistake{border-left:3px solid var(--accent);padding-left:14px;margin:10px 0}
+.mistake{border-left:3px solid var(--accent);padding-left:12px;margin:10px 0}
 dl.numbers{display:grid;grid-template-columns:8.5rem 1fr;gap:5px 14px;margin:0 0 14px}
 dl.numbers dt{color:var(--muted)}
 dl.numbers dd{margin:0}

@@ -63,6 +63,37 @@ interface Point {
   y: number;
 }
 
+export function ringOrder(nodes: readonly string[], clashes: readonly ClashFact[]): string[] {
+  if (nodes.length <= 2) return [...nodes];
+  const edges = new Map<string, Map<string, number>>();
+  for (const node of nodes) edges.set(node, new Map());
+  for (const clash of clashes) {
+    const left = edges.get(clash.a);
+    const right = edges.get(clash.b);
+    if (left === undefined || right === undefined) continue;
+    left.set(clash.b, (left.get(clash.b) ?? 0) + 1);
+    right.set(clash.a, (right.get(clash.a) ?? 0) + 1);
+  }
+  const order: string[] = [nodes[0]!];
+  const remaining = new Set(nodes.slice(1));
+  while (remaining.size > 0) {
+    let best = '';
+    let bestScore = -1;
+    for (const node of nodes) {
+      if (!remaining.has(node)) continue;
+      let score = 0;
+      for (const placed of order) score += edges.get(node)!.get(placed) ?? 0;
+      if (score > bestScore) {
+        best = node;
+        bestScore = score;
+      }
+    }
+    order.push(best);
+    remaining.delete(best);
+  }
+  return order;
+}
+
 function ringRadius(count: number): number {
   if (count <= 1) return 0;
   const minimum = (2 * NODE_RADIUS + GAP) / (2 * Math.sin(Math.PI / count));
@@ -108,14 +139,15 @@ function groupSvg(
   states: ReadonlyMap<string, string>,
   titles: Record<string, string>,
 ): string {
-  const { points, size } = positions(nodes);
   const inside = clashes.filter((clash) => nodes.includes(clash.a) && nodes.includes(clash.b));
+  const ordered = ringOrder(nodes, inside);
+  const { points, size } = positions(ordered);
   const lines = inside.map((clash) => {
     const from = points.get(clash.a)!;
     const to = points.get(clash.b)!;
     return `<line class="${edgeClass(clash)}" x1="${from.x}" y1="${from.y}" x2="${to.x}" y2="${to.y}" />`;
   });
-  const circles = nodes.map((node) => {
+  const circles = ordered.map((node) => {
     const at = points.get(node)!;
     const state = states.get(node) ?? 'state-wait';
     const title = titles[node] ?? `Pull request ${node}`;

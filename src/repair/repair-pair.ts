@@ -12,7 +12,7 @@ import { prove, failingGateIssues, type Proof } from '../train/verify.js';
 import { blameCars, formatIssue, type BlamedCar } from '../train/blame.js';
 import { duplicationLimit, gateBlameIssues, type GateIssue } from '../sonar/gate.js';
 import type { CommitChecks } from '../train/checks.js';
-import { shortHash } from '../util/text.js';
+import { replaceSideNames, shortHash } from '../util/text.js';
 import { openClash, readBlob, type ClashCase, type ClashFile, type Side } from './clash.js';
 import { exportTree, readBack, writeTree } from './export.js';
 import { inspectRepair, type Finding, type Inspection, type Reader } from './inspect.js';
@@ -506,7 +506,7 @@ interface RetryableError extends Error {
   answer?: string;
 }
 
-function mapMendStored(stored: MendStored): MendStep {
+function mapMendStored(stored: MendStored, a: number, b: number): MendStep {
   const base = {
     retryable: stored.retryable,
     usd: stored.usd,
@@ -518,7 +518,8 @@ function mapMendStored(stored: MendStored): MendStep {
     inspection: stored.inspection,
   };
   if (stored.outcome === 'needs-person') {
-    return { ...base, outcome: 'needs-person', reason: stored.answer || 'the model asked for a person', tree: null };
+    const reason = replaceSideNames(stored.answer, String(a), String(b)) || 'the model asked for a person';
+    return { ...base, outcome: 'needs-person', reason, tree: null };
   }
   if (stored.outcome === 'failed') {
     return { ...base, outcome: 'failed', reason: stored.answer || 'the model failed', tree: null };
@@ -670,7 +671,7 @@ async function mendAttempt(
       find: async () => null,
       act: () => storedAttempt(ctx, id, attempt, clash, workDir, sessionFile, listMerged, failures),
     });
-    return mapMendStored(stored);
+    return mapMendStored(stored, clash.a.number, clash.b.number);
   } catch (error) {
     if (isRetryable(error)) return failedStep(error as RetryableError);
     throw error;

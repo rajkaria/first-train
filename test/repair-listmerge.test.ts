@@ -63,6 +63,21 @@ describe('mergeLists', () => {
     if (!result.ok) expect(result.reason).toContain('both add nearly the same entry: ');
   });
 
+  it('handles a long line of spaces, brackets or dashes quickly', () => {
+    const lines = [
+      `- a${' '.repeat(100_000)}b`,
+      `- ${'['.repeat(100_000)}x`,
+      `- ${'-'.repeat(100_000)}`,
+    ];
+    for (const line of lines) {
+      const text = conflict([line], [], ['- other']);
+      const started = Date.now();
+      const result = mergeLists(text);
+      expect(result.ok).toBe(true);
+      expect(Date.now() - started).toBeLessThan(100);
+    }
+  });
+
   it('refuses two lines that share at least 85 percent of their words', () => {
     const text = conflict(
       ['- Add support for the new widget loader today'],

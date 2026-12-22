@@ -16,7 +16,9 @@ export interface DecisionView {
   b: string;
   aTitle: string;
   bTitle: string;
+  rival: boolean;
   reason: string;
+  action: string;
   cross: CrossTableFact | null;
 }
 
@@ -54,7 +56,9 @@ export function decisionCards(facts: Facts): DecisionView[] {
     b: decision.b,
     aTitle: decision.aTitle,
     bTitle: decision.bTitle,
+    rival: decision.kind === 'same-fix' || decision.kind === 'opposite',
     reason: capWords(firstSentence(decision.reason), 240),
+    action: decision.action,
     cross: decision.cross,
   }));
 }

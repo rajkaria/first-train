@@ -1,6 +1,7 @@
 import type { Entry } from '../ledger/ledger.js';
 import { arr, carId, idNumbers, obj, str, type Obj } from './facts-helpers.js';
 import type { CrossTableFact, DecisionFact, RivalFact } from './facts-types.js';
+import { ruleSentence } from './rules.js';
 
 function parseCells(sentence: string, a: string, b: string): CrossTableFact | null {
   if (sentence.trim() === '') return null;
@@ -97,10 +98,105 @@ function seedOf(raw: Obj, seq: number, titles: Map<string, string>, rival: Rival
   };
 }
 
-function decisionFrom(seed: DecisionSeed, id: string, rival: RivalFact | null): DecisionFact | null {
+interface PairExtras {
+  refused: Entry | null;
+  branch: string;
+  gateBlame: string;
+}
+
+function pairExtras(entries: readonly Entry[]): Map<string, PairExtras> {
+  const map = new Map<string, PairExtras>();
+  const get = (id: string): PairExtras => {
+    const present = map.get(id);
+    if (present !== undefined) return present;
+    const created: PairExtras = { refused: null, branch: '', gateBlame: '' };
+    map.set(id, created);
+    return created;
+  };
+  for (const entry of entries) {
+    if (entry.kind === 'repair.refused') {
+      const id = str(entry.id);
+      if (id !== '') get(id).refused = entry;
+    }
+    if (entry.kind === 'repair.done') {
+      const id = str(entry.id);
+      if (id === '') continue;
+      const extras = get(id);
+      const proof = obj(entry.proof);
+      const branch = str(proof?.branch) || str(entry.branch);
+      const blame = str(entry.gateBlame);
+      if (branch !== '') extras.branch = branch;
+      if (blame !== '') extras.gateBlame = blame;
+    }
+    if (entry.kind === 'round.done') {
+      for (const item of arr(entry.needsPerson)) {
+        const record = obj(item);
+        if (record === null) continue;
+        const id = str(record.id) || `${str(record.a)}+${str(record.b)}`;
+        const blame = str(record.gateBlame);
+        if (id !== '' && blame !== '') get(id).gateBlame = blame;
+      }
+    }
+  }
+  return map;
+}
+
+function refusedSentence(refused: Entry, pair: { a: string; b: string }): string {
+  return ruleSentence(str(refused.rule), {
+    file: str(refused.file),
+    detail: str(refused.detail),
+    a: pair.a,
+    b: pair.b,
+  });
+}
+
+function decisionReason(
+  seed: DecisionSeed,
+  rival: RivalFact | null,
+  extras: PairExtras,
+  pair: { a: string; b: string },
+): string {
+  const reason = rival?.why || str(seed.raw.why) || str(seed.raw.reason) || 'A person must decide this pair.';
+  if (extras.refused !== null && /both repair attempts were refused/i.test(reason)) {
+    return refusedSentence(extras.refused, pair);
+  }
+  return reason;
+}
+
+function decisionKind(seed: DecisionSeed, rival: RivalFact | null): string {
+  if (rival !== null) return str(seed.raw.kind) || str(seed.raw.verdict) || 'same-fix';
+  return str(seed.raw.kind) || str(seed.raw.verdict);
+}
+
+function decisionAction(kind: string, reason: string, extras: PairExtras): string {
+  if (kind === 'same-fix' || kind === 'opposite') return 'Pick one and close the other.';
+  const refused = extras.refused;
+  const refusedRule = refused === null ? '' : str(refused.rule);
+  const refusedDetail = refused === null ? '' : str(refused.detail);
+  const gateText = `${reason} ${refusedDetail}`.toLowerCase();
+  const gateFailure = extras.gateBlame !== '' || refusedRule === 'checks-or-gate' || gateText.includes('quality gate');
+  if (gateFailure) {
+    const author = extras.gateBlame === '' ? 'Ask the author' : `Ask the author of ${extras.gateBlame}`;
+    const fix = gateText.includes('cop') || gateText.includes('duplicat') ? 'to remove the copied lines' : 'to fix the gate failure';
+    return `${author} ${fix}, or accept them yourself.`;
+  }
+  if (refused !== null || reason.toLowerCase().includes('refused')) {
+    const where = extras.branch === '' ? '' : ` Tirion's attempt is in branch ${extras.branch}.`;
+    return `Combine them by hand.${where}`;
+  }
+  return '';
+}
+
+function decisionFrom(
+  seed: DecisionSeed,
+  id: string,
+  rival: RivalFact | null,
+  extras: PairExtras,
+): DecisionFact | null {
   const pair = rival === null ? pairOf(seed.raw, id) : { a: rival.a, b: rival.b };
   if (pair.a === '' && pair.b === '') return null;
-  const reason = rival?.why || str(seed.raw.why) || str(seed.raw.reason) || 'A person must decide this pair.';
+  const kind = decisionKind(seed, rival);
+  const reason = decisionReason(seed, rival, extras, pair);
   const sentence = rival?.sentence || crossText(seed.raw);
   return {
     id: id || `${pair.a}+${pair.b}`,
@@ -108,7 +204,9 @@ function decisionFrom(seed: DecisionSeed, id: string, rival: RivalFact | null): 
     b: pair.b,
     aTitle: seed.titleA,
     bTitle: seed.titleB,
+    kind,
     reason,
+    action: decisionAction(kind, reason, extras),
     cross: parseCells(sentence, pair.a, pair.b),
     seq: seed.seq,
   };
@@ -144,6 +242,7 @@ export function readDecisions(
   onTrain: ReadonlySet<number>,
 ): DecisionFact[] {
   const rivalMap = new Map(rivals.map((item) => [item.id, item]));
+  const extras = pairExtras(entries);
   const seeds = new Map<string, DecisionSeed>();
   const latest = newestRoundDone(entries);
   if (latest !== null) addNeeds(seeds, arr(latest.needsPerson), latest.seq, titles, rivalMap);
@@ -161,7 +260,8 @@ export function readDecisions(
   for (const rival of rivals) if (!seeds.has(rival.id)) seeds.set(rival.id, seedOf(rival as unknown as Obj, rival.seq, titles, rival));
   const decisions: DecisionFact[] = [];
   for (const [id, seed] of seeds) {
-    const decision = decisionFrom(seed, id, rivalMap.get(id) ?? null);
+    const found = extras.get(id) ?? { refused: null, branch: '', gateBlame: '' };
+    const decision = decisionFrom(seed, id, rivalMap.get(id) ?? null, found);
     if (decision === null) continue;
     const nums = idNumbers(decision.id);
     if (nums.length > 0 && nums.every((number) => onTrain.has(number))) continue;

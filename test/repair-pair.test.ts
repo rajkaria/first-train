@@ -791,6 +791,24 @@ describe('repairPair', () => {
     expect(String(refused?.detail)).toContain('99 new duplicated lines');
   });
 
+  it('replaces PR A and PR B in a needs-person reason with the real numbers', async () => {
+    const clash = await contentClash();
+    const mender = makeMender(() => ({
+      outcome: 'needs-person',
+      answer: 'NEEDS A PERSON: PR A and PR B want different things.',
+    }));
+    const { ctx } = await buildContext(clash, { mend: mender });
+    const result = await repairPair(ctx, {
+      baseSha: clash.baseSha,
+      baseChecks: passedBaseChecks(clash.baseSha),
+      a: clash.a,
+      b: clash.b,
+    });
+    expect(result.outcome).toBe('needs-person');
+    expect(result.reason).toContain(`${clash.a.number} and ${clash.b.number}`);
+    expect(result.reason).not.toContain('PR A');
+  });
+
   it('reads both sides from the base-merged trees, not the pull request heads', async () => {
     const clash = await oldBaseClash();
     const mender = makeMender(() => ({

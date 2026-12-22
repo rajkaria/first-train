@@ -72,11 +72,8 @@ function carRow(facts: Facts, car: NonNullable<Facts['train']>['cars'][number]):
 
 function trainSection(facts: Facts): string {
   const train = facts.train;
+  if (train === null) return '';
   const out = ['<section><h2>On the train</h2>'];
-  if (train === null) {
-    out.push('<p class="quiet">No train is ready.</p></section>');
-    return out.join('');
-  }
   if (train.cars.length === 0) out.push('<p class="quiet">No car is on the train.</p>');
   else out.push(`<div class="cars">${train.cars.map((car) => carRow(facts, car)).join('')}</div>`);
   if (train.checks.length > 0) {
@@ -103,7 +100,9 @@ function decisionsSection(facts: Facts): string {
   for (const card of cards) {
     const a = pullLinkText(facts, card.a, card.aTitle);
     const b = pullLinkText(facts, card.b, card.bTitle);
-    out.push(`<article class="decide-card"><h3>${a} <span class="or">or</span> ${b}</h3><p>${h(card.reason)}</p>${card.cross === null ? '' : crossTable(card, card.cross)}</article>`);
+    const joiner = card.rival ? 'or' : 'and';
+    const action = card.action === '' ? '' : `<p class="action">${h(card.action)}</p>`;
+    out.push(`<article class="decide-card"><h3>${a} <span class="${joiner}">${joiner}</span> ${b}</h3><p>${h(card.reason)}</p>${action}${card.cross === null ? '' : crossTable(card, card.cross)}</article>`);
   }
   out.push('</section>');
   return out.join('');

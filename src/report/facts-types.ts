@@ -46,7 +46,9 @@ export interface DecisionFact {
   b: string;
   aTitle: string;
   bTitle: string;
+  kind: string;
   reason: string;
+  action: string;
   cross: CrossTableFact | null;
   seq: number;
 }

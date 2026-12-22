@@ -25,11 +25,15 @@ function countLines(lines: readonly string[]): Map<string, number> {
 }
 
 function isListItem(line: string): boolean {
-  return /^[ \t]*[-*] /.test(line);
+  let index = 0;
+  while (index < line.length && (line[index] === ' ' || line[index] === '\t')) index += 1;
+  const ch = line[index];
+  return (ch === '-' || ch === '*') && line[index + 1] === ' ';
 }
 
 function isIndented(line: string): boolean {
-  return /^[ \t]+/.test(line) && line.trim() !== '';
+  const first = line[0];
+  return (first === ' ' || first === '\t') && line.trim() !== '';
 }
 
 function sideIsLists(side: readonly string[], common: readonly string[]): boolean {
@@ -73,36 +77,261 @@ function addedLines(side: readonly string[], common: readonly string[]): string[
   return out;
 }
 
+function isSpaceCode(code: number): boolean {
+  return (
+    code === 32 ||
+    code === 9 ||
+    code === 10 ||
+    code === 13 ||
+    code === 11 ||
+    code === 12 ||
+    code === 160 ||
+    code === 0x2028 ||
+    code === 0x2029 ||
+    code === 0x202f ||
+    code === 0x205f ||
+    code === 0x3000 ||
+    code === 0xfeff ||
+    (code >= 0x2000 && code <= 0x200a)
+  );
+}
+
+function isSpaceChar(ch: string): boolean {
+  return ch !== '' && isSpaceCode(ch.charCodeAt(0));
+}
+
+function isDigit(ch: string): boolean {
+  return ch !== '' && ch >= '0' && ch <= '9';
+}
+
+function isWordCode(code: number): boolean {
+  return (
+    (code >= 48 && code <= 57) ||
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    code === 95
+  );
+}
+
+function nextHttp(lower: string, from: number): { at: number; prefix: number } {
+  let at = lower.indexOf('http', from);
+  while (at !== -1) {
+    const prefix = lower.startsWith('https://', at) ? 8 : lower.startsWith('http://', at) ? 7 : 0;
+    if (prefix > 0) return { at, prefix };
+    at = lower.indexOf('http', at + 1);
+  }
+  return { at: -1, prefix: 0 };
+}
+
+function findBareLink(line: string): string {
+  const lower = line.toLowerCase();
+  let from = 0;
+  while (from < line.length) {
+    const found = nextHttp(lower, from);
+    if (found.at === -1) return '';
+    let end = found.at + found.prefix;
+    while (end < line.length) {
+      const ch = line[end]!;
+      if (isSpaceChar(ch) || ch === ')' || ch === ']' || ch === '>') break;
+      end += 1;
+    }
+    if (end > found.at + found.prefix) return line.slice(found.at, end).trim();
+    from = found.at + found.prefix;
+  }
+  return '';
+}
+
 function firstLink(line: string): string {
-  const markdown = /\]\(\s*([^)\s]+)[^)]*\)/.exec(line);
-  if (markdown !== null) return markdown[1]!.trim();
-  const bare = /(https?:\/\/[^\s)\]>]+)/i.exec(line);
-  return bare === null ? '' : bare[1]!.trim();
+  let from = 0;
+  while (from < line.length) {
+    const open = line.indexOf('](', from);
+    if (open === -1) break;
+    const close = line.indexOf(')', open + 2);
+    if (close === -1) break;
+    let start = open + 2;
+    while (start < close && isSpaceChar(line[start]!)) start += 1;
+    let end = start;
+    while (end < close && !isSpaceChar(line[end]!)) end += 1;
+    if (end > start) return line.slice(start, end).trim();
+    from = close + 1;
+  }
+  return findBareLink(line);
 }
 
 function firstBracket(line: string): string {
-  const match = /\[([^\]]+)\]/.exec(line);
-  return match === null ? '' : match[1]!.trim();
+  let from = 0;
+  while (from < line.length) {
+    const open = line.indexOf('[', from);
+    if (open === -1) return '';
+    const close = line.indexOf(']', open + 1);
+    if (close === -1) return '';
+    if (close > open + 1) return line.slice(open + 1, close).trim();
+    from = close + 1;
+  }
+  return '';
 }
 
-function wordsOf(line: string): Map<string, number> {
-  const withoutLinks = line
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/https?:\/\/\S+/gi, ' ')
-    .replace(/\b(?:pull request|pr)\s*#?\d+\b/gi, ' ')
-    .replace(/#\d+/g, ' ')
-    .replace(/\b\d+\b/g, ' ');
-  const words = withoutLinks
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-    .split(/\s+/)
-    .filter((word) => word !== '');
-  return countLines(words);
+function stripMarkdownLinks(line: string): string {
+  const parts: string[] = [];
+  let plainStart = 0;
+  let index = 0;
+  while (index < line.length) {
+    const ch = line[index]!;
+    const open = ch === '[' ? index : ch === '!' && line[index + 1] === '[' ? index + 1 : -1;
+    if (open === -1) {
+      index += 1;
+      continue;
+    }
+    const close = line.indexOf(']', open + 1);
+    if (close === -1) break;
+    if (line[close + 1] !== '(') {
+      index = close + 1;
+      continue;
+    }
+    const closeParen = line.indexOf(')', close + 2);
+    if (closeParen === -1) break;
+    parts.push(line.slice(plainStart, index), line.slice(open + 1, close));
+    index = closeParen + 1;
+    plainStart = index;
+  }
+  parts.push(line.slice(plainStart));
+  return parts.join('');
+}
+
+function stripUrls(text: string): string {
+  const lower = text.toLowerCase();
+  const parts: string[] = [];
+  let plainStart = 0;
+  let from = 0;
+  while (from < text.length) {
+    const found = nextHttp(lower, from);
+    if (found.at === -1) break;
+    parts.push(text.slice(plainStart, found.at), ' ');
+    let end = found.at + found.prefix;
+    while (end < text.length && !isSpaceChar(text[end]!)) end += 1;
+    from = end;
+    plainStart = from;
+  }
+  parts.push(text.slice(plainStart));
+  return parts.join('');
+}
+
+function stripPrNumbers(text: string): string {
+  const lower = text.toLowerCase();
+  const parts: string[] = [];
+  let plainStart = 0;
+  let index = 0;
+  while (index < text.length) {
+    const before = index === 0 ? 0 : text.charCodeAt(index - 1);
+    const atWord = index === 0 || !isWordCode(before);
+    if (atWord) {
+      const afterPhrase = lower.startsWith('pull request', index)
+        ? index + 12
+        : lower.startsWith('pr', index)
+          ? index + 2
+          : -1;
+      if (afterPhrase !== -1) {
+        let cursor = afterPhrase;
+        while (cursor < text.length && isSpaceChar(text[cursor]!)) cursor += 1;
+        if (text[cursor] === '#') cursor += 1;
+        const digitsStart = cursor;
+        while (cursor < text.length && isDigit(text[cursor]!)) cursor += 1;
+        const boundary = cursor >= text.length || !isWordCode(text.charCodeAt(cursor));
+        if (cursor > digitsStart && boundary) {
+          parts.push(text.slice(plainStart, index), ' ');
+          index = cursor;
+          plainStart = index;
+          continue;
+        }
+      }
+    }
+    index += 1;
+  }
+  parts.push(text.slice(plainStart));
+  return parts.join('');
+}
+
+function stripHashNumbers(text: string): string {
+  const parts: string[] = [];
+  let plainStart = 0;
+  let index = 0;
+  while (index < text.length) {
+    if (text[index] === '#') {
+      let cursor = index + 1;
+      while (cursor < text.length && isDigit(text[cursor]!)) cursor += 1;
+      if (cursor > index + 1) {
+        parts.push(text.slice(plainStart, index), ' ');
+        index = cursor;
+        plainStart = index;
+        continue;
+      }
+    }
+    index += 1;
+  }
+  parts.push(text.slice(plainStart));
+  return parts.join('');
+}
+
+function stripNumbers(text: string): string {
+  const parts: string[] = [];
+  let plainStart = 0;
+  let index = 0;
+  while (index < text.length) {
+    const ch = text[index]!;
+    if (isDigit(ch)) {
+      const before = index === 0 ? 0 : text.charCodeAt(index - 1);
+      if (index === 0 || !isWordCode(before)) {
+        let cursor = index;
+        while (cursor < text.length && isDigit(text[cursor]!)) cursor += 1;
+        const boundary = cursor >= text.length || !isWordCode(text.charCodeAt(cursor));
+        if (boundary) {
+          parts.push(text.slice(plainStart, index), ' ');
+          index = cursor;
+          plainStart = index;
+          continue;
+        }
+      }
+    }
+    index += 1;
+  }
+  parts.push(text.slice(plainStart));
+  return parts.join('');
+}
+
+function isWordLetter(ch: string): boolean {
+  const code = ch.codePointAt(0)!;
+  if ((code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122)) return true;
+  if (code < 128) return false;
+  return /[\p{L}\p{N}]/u.test(ch);
+}
+
+function wordsOf(text: string): string[] {
+  const lower = text.toLowerCase();
+  const words: string[] = [];
+  let current: string[] = [];
+  for (const ch of lower) {
+    if (isWordLetter(ch)) {
+      current.push(ch);
+    } else if (current.length > 0) {
+      words.push(current.join(''));
+      current = [];
+    }
+  }
+  if (current.length > 0) words.push(current.join(''));
+  return words;
+}
+
+function stripWords(line: string): string[] {
+  const noLinks = stripMarkdownLinks(line);
+  const noUrls = stripUrls(noLinks);
+  const noPr = stripPrNumbers(noUrls);
+  const noHashes = stripHashNumbers(noPr);
+  return wordsOf(stripNumbers(noHashes));
 }
 
 function sharedWords(a: string, b: string): boolean {
-  const left = wordsOf(a);
-  const right = wordsOf(b);
+  const left = countLines(stripWords(a));
+  const right = countLines(stripWords(b));
   let totalLeft = 0;
   let totalRight = 0;
   let shared = 0;

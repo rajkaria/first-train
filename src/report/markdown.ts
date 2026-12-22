@@ -46,9 +46,9 @@ function nextLine(facts: Facts): string[] {
 }
 
 function trainSection(facts: Facts): string[] {
-  const out = ['## On the train', ''];
   const train = facts.train;
-  if (train === null) return [...out, 'No train is ready.', ''];
+  if (train === null) return [];
+  const out = ['## On the train', ''];
   if (train.cars.length === 0) out.push('No car is on the train.');
   for (const car of train.cars) {
     const numbers = car.numbers.length > 0 ? car.numbers.join(' and ') : md(car.id);
@@ -83,8 +83,10 @@ function decisionsSection(facts: Facts): string[] {
   const cards = decisionCards(facts);
   if (cards.length === 0) out.push('No pair needs a person.');
   for (const card of cards) {
-    out.push(`### ${md(idTitle(card.a, card.aTitle))} or ${md(idTitle(card.b, card.bTitle))}`, '');
+    const joiner = card.rival ? 'or' : 'and';
+    out.push(`### ${md(idTitle(card.a, card.aTitle))} ${joiner} ${md(idTitle(card.b, card.bTitle))}`, '');
     out.push(md(card.reason), '');
+    if (card.action !== '') out.push(md(card.action), '');
     if (card.cross !== null) out.push(...crossTable(card, card.cross), '');
   }
   if (cards.length === 0) out.push('');

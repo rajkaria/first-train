@@ -1,5 +1,5 @@
 import { tool, type ToolDefinition } from '@future-agi/omega-core';
-import { shorten } from '../util/text.js';
+import { replaceSideNames, shorten } from '../util/text.js';
 import { ask, type AskDeps } from './ask.js';
 
 export type ClashKind = 'neighbours' | 'broken-promise' | 'same-fix' | 'opposite' | 'unclear';
@@ -85,10 +85,10 @@ function parseDiff(diff: string): ParsedDiff {
   return { sections, changed, proofLines };
 }
 
-function makeTools(aDiff: ParsedDiff, bDiff: ParsedDiff): ToolDefinition[] {
+function makeTools(aDiff: ParsedDiff, bDiff: ParsedDiff, aId: string, bId: string): ToolDefinition[] {
   const listTool = tool({
     name: 'list_changed_files',
-    description: 'List the files changed by one side of the clash.',
+    description: `List the files changed by one side of the clash. Side a is pull request ${aId}; side b is pull request ${bId}.`,
     inputSchema: {
       type: 'object',
       properties: { side: { type: 'string', enum: ['a', 'b'] } },
@@ -105,7 +105,7 @@ function makeTools(aDiff: ParsedDiff, bDiff: ParsedDiff): ToolDefinition[] {
 
   const readTool = tool({
     name: 'read_diff',
-    description: 'Read lines of the diff for one changed file of one side.',
+    description: `Read lines of the diff for one changed file of one side. Side a is pull request ${aId}; side b is pull request ${bId}.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -142,7 +142,12 @@ function makeTools(aDiff: ParsedDiff, bDiff: ParsedDiff): ToolDefinition[] {
   return [listTool, readTool];
 }
 
-function makeParser(aProof: Map<string, Set<string>>, bProof: Map<string, Set<string>>): (value: unknown) => Investigated {
+function makeParser(
+  aProof: Map<string, Set<string>>,
+  bProof: Map<string, Set<string>>,
+  aId: string,
+  bId: string,
+): (value: unknown) => Investigated {
   return (value: unknown): Investigated => {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) {
       throw new Error('The answer must be a JSON object with kind, why and proof.');
@@ -170,7 +175,7 @@ function makeParser(aProof: Map<string, Set<string>>, bProof: Map<string, Set<st
       if (inA || inB) proof.push({ file, line });
     }
     if ((kind === 'same-fix' || kind === 'opposite') && proof.length === 0) kind = 'unclear';
-    return { kind, why: shorten(record.why, 400), proof };
+    return { kind, why: shorten(replaceSideNames(record.why, aId, bId), 400), proof };
   };
 }
 
@@ -180,15 +185,18 @@ export async function investigate(deps: AskDeps, input: DetectiveInput): Promise
   const aDiff = parseDiff(aDiffText);
   const bDiff = parseDiff(bDiffText);
   const needsTools = aDiffText.length > PROMPT_DIFF_LIMIT || bDiffText.length > PROMPT_DIFF_LIMIT;
-  const tools = needsTools ? makeTools(aDiff, bDiff) : undefined;
+  const aId = input.a.id;
+  const bId = input.b.id;
+  const tools = needsTools ? makeTools(aDiff, bDiff, aId, bId) : undefined;
+  const names = `The two pull requests are named ${aId} and ${bId}. Use only those names in why and proof, never A or B.`;
 
   const data: Record<string, unknown> = {
-    a: needsTools && aDiffText.length > PROMPT_DIFF_LIMIT
-      ? { id: input.a.id, title: input.a.title, diffInTools: true }
-      : { id: input.a.id, title: input.a.title, diff: aDiffText },
-    b: needsTools && bDiffText.length > PROMPT_DIFF_LIMIT
-      ? { id: input.b.id, title: input.b.title, diffInTools: true }
-      : { id: input.b.id, title: input.b.title, diff: bDiffText },
+    [aId]: needsTools && aDiffText.length > PROMPT_DIFF_LIMIT
+      ? { side: 'a', title: input.a.title, diffInTools: true }
+      : { side: 'a', title: input.a.title, diff: aDiffText },
+    [bId]: needsTools && bDiffText.length > PROMPT_DIFF_LIMIT
+      ? { side: 'b', title: input.b.title, diffInTools: true }
+      : { side: 'b', title: input.b.title, diff: bDiffText },
     files: input.files,
     failures: input.failures,
   };
@@ -196,12 +204,12 @@ export async function investigate(deps: AskDeps, input: DetectiveInput): Promise
   const asked = await ask(deps, {
     role: 'detective',
     instructions: needsTools
-      ? `${INSTRUCTIONS} Read diffs with list_changed_files and read_diff when a diff is not in the data.`
-      : INSTRUCTIONS,
+      ? `${INSTRUCTIONS} ${names} Read diffs with list_changed_files and read_diff when a diff is not in the data.`
+      : `${INSTRUCTIONS} ${names}`,
     data,
     ...(tools === undefined ? {} : { tools }),
     maxTurns: needsTools ? 6 : 4,
-    parse: makeParser(aDiff.proofLines, bDiff.proofLines),
+    parse: makeParser(aDiff.proofLines, bDiff.proofLines, aId, bId),
   });
 
   if (asked.value === null) {

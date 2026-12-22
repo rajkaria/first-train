@@ -68,13 +68,64 @@ function lineCounts(text: string): Map<string, number> {
   return counts;
 }
 
+function collapseSpaceTab(text: string): string {
+  const parts: string[] = [];
+  let space = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const ch = text[index]!;
+    if (ch === ' ' || ch === '\t') {
+      if (!space) {
+        parts.push(' ');
+        space = true;
+      }
+    } else {
+      parts.push(ch);
+      space = false;
+    }
+  }
+  return parts.join('');
+}
+
+function collapseDashes(text: string): string {
+  const parts: string[] = [];
+  let dashes = 0;
+  for (let index = 0; index <= text.length; index += 1) {
+    if (index < text.length && text[index] === '-') {
+      dashes += 1;
+      continue;
+    }
+    if (dashes > 0) parts.push('-'.repeat(Math.min(dashes, 3)));
+    dashes = 0;
+    if (index < text.length) parts.push(text[index]!);
+  }
+  return parts.join('');
+}
+
+function joinPipes(text: string): string {
+  const parts: string[] = [];
+  let lastPipe = false;
+  let index = 0;
+  while (index < text.length) {
+    const ch = text[index]!;
+    if (ch !== ' ' && ch !== '\t') {
+      parts.push(ch);
+      lastPipe = ch === '|';
+      index += 1;
+      continue;
+    }
+    let next = index;
+    while (next < text.length && (text[next] === ' ' || text[next] === '\t')) next += 1;
+    if (!lastPipe && text[next] !== '|') {
+      parts.push(' ');
+      lastPipe = false;
+    }
+    index = next;
+  }
+  return parts.join('');
+}
+
 function normalizeLine(line: string): string {
-  return line
-    .trim()
-    .replace(/[ \t]+/g, ' ')
-    .replace(/-{3,}/g, '---')
-    .replace(/[ \t]*\|[ \t]*/g, '|')
-    .trim();
+  return joinPipes(collapseDashes(collapseSpaceTab(line.trim()))).trim();
 }
 
 function nonEmptyLines(text: string): string[] {
@@ -325,19 +376,26 @@ export async function inspectRepair(_repo: Repo, input: InspectInput): Promise<I
     }
   }
 
+  const clashingPaths = new Set(clashing);
   const testPaths = new Set<string>();
   for (const path of [...input.clash.allowed, ...clashing, ...changedMap.keys()]) {
     if (isTestFile(path)) testPaths.add(path);
   }
   for (const path of testPaths) {
+    const touched = changedMap.has(path) || readBack.deleted.includes(path);
+    if (!touched && !clashingPaths.has(path)) continue;
     const afterCounts = lineCounts((await afterText(path)) ?? '');
     const baseCounts = lineCounts((await input.sides.base(path)) ?? '');
+    const sideText = { a: (await input.sides.a(path)) ?? '', b: (await input.sides.b(path)) ?? '' };
+    const counts = { a: lineCounts(sideText.a), b: lineCounts(sideText.b) };
     for (const side of ['a', 'b'] as const) {
-      const sideCounts = lineCounts((await input.sides[side](path)) ?? '');
-      for (const [line, count] of sideCounts) {
-        if (count <= (baseCounts.get(line) ?? 0)) continue;
+      const other = side === 'a' ? counts.b : counts.a;
+      for (const [line, count] of counts[side]) {
+        const baseCount = baseCounts.get(line) ?? 0;
+        if (count <= baseCount) continue;
         if (ignoredTestLine(line)) continue;
-        if ((afterCounts.get(line) ?? 0) < count) {
+        const required = count - Math.max(0, baseCount - (other.get(line) ?? 0));
+        if ((afterCounts.get(line) ?? 0) < required) {
           add('lost-test-line', path, `missing line added by ${side.toUpperCase()}: ${line}`);
         }
       }

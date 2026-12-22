@@ -281,6 +281,78 @@ describe('inspectRepair acceptance', () => {
     expect(result.kept).toEqual({ a: 1, b: 1 });
   });
 
+  it('does not flag a clean merged test file the repair never touched', async () => {
+    const t = await repo();
+    const baseTest = 'expect(a);\nexpect(b);\nexpect(c);\nexpect(d);\nexpect(e);\n';
+    const aTest = 'expect(a);\nexpect(d);\nexpect(e);\n';
+    const bTest = `${baseTest}expect(f);\nexpect(g);\n`;
+    const result = await inspectRepair(
+      t.repo,
+      makeInput({
+        allowed: ['f.txt', 'test/x.test.ts'],
+        base: { 'test/x.test.ts': baseTest },
+        a: { 'test/x.test.ts': aTest },
+        b: { 'test/x.test.ts': bTest },
+        before: { 'test/x.test.ts': baseTest },
+        changed: [{ path: 'f.txt', text: 'a side\nb side\n' }],
+      }),
+    );
+    expect(result.ok).toBe(true);
+    expect(rules(result)).not.toContain('lost-test-line');
+  });
+
+  it('requires enough copies of a test line after the other side removed some', async () => {
+    const t = await repo();
+    const baseTest = 'expect(x);\n'.repeat(5);
+    const aTest = 'expect(x);\n'.repeat(3);
+    const bTest = 'expect(x);\n'.repeat(7);
+    const enough = await inspectRepair(
+      t.repo,
+      makeInput({
+        allowed: ['f.txt', 'test/x.test.ts'],
+        base: { 'test/x.test.ts': baseTest },
+        a: { 'test/x.test.ts': aTest },
+        b: { 'test/x.test.ts': bTest },
+        changed: [
+          { path: 'f.txt', text: 'a side\nb side\n' },
+          { path: 'test/x.test.ts', text: 'expect(x);\n'.repeat(5) },
+        ],
+      }),
+    );
+    expect(rules(enough)).not.toContain('lost-test-line');
+    const tooFew = await inspectRepair(
+      t.repo,
+      makeInput({
+        allowed: ['f.txt', 'test/x.test.ts'],
+        base: { 'test/x.test.ts': baseTest },
+        a: { 'test/x.test.ts': aTest },
+        b: { 'test/x.test.ts': bTest },
+        changed: [
+          { path: 'f.txt', text: 'a side\nb side\n' },
+          { path: 'test/x.test.ts', text: 'expect(x);\n'.repeat(4) },
+        ],
+      }),
+    );
+    expect(rules(tooFew)).toContain('lost-test-line');
+  });
+
+  it('normalises a long line of spaces and dashes quickly', async () => {
+    const t = await repo();
+    for (const line of [`a${' '.repeat(100_000)}b`, '-'.repeat(100_000)]) {
+      const started = Date.now();
+      await inspectRepair(
+        t.repo,
+        makeInput({
+          base: { 'f.txt': `${line}\n` },
+          a: { 'f.txt': `${line}\n` },
+          b: { 'f.txt': `${line}\n` },
+          changed: [{ path: 'f.txt', text: `${line}\n` }],
+        }),
+      );
+      expect(Date.now() - started).toBeLessThan(100);
+    }
+  });
+
   it('names the file and quotes up to three missing lines in the detail', async () => {
     const t = await repo();
     const base = 'header\n';

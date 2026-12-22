@@ -140,3 +140,14 @@ export function shorten(text: string, max: number): string {
   if (max <= 3) return '...'.slice(0, max);
   return `${line.slice(0, max - 3)}...`;
 }
+
+export function replaceSideNames(text: string, a: string, b: string): string {
+  if (text === '' || a === '' || b === '') return text;
+  const name = (side: string): string => (side.toUpperCase() === 'A' ? a : b);
+  let out = text.replace(
+    /\b(?:PRs?|pull requests?)\s+(A|B)\s+and\s+(A|B)\b/gi,
+    (_match: string, first: string, second: string) => `${name(first)} and ${name(second)}`,
+  );
+  out = out.replace(/\b(?:PR|pull request)\s+(A|B)\b/gi, (_match: string, side: string) => name(side));
+  return out;
+}

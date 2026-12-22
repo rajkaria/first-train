@@ -8,6 +8,7 @@ import { defaultWords } from '../src/report/format.js';
 import { renderHtml } from '../src/report/html.js';
 import { renderMarkdown } from '../src/report/markdown.js';
 import { hasRuleSentence } from '../src/report/rules.js';
+import { ringOrder } from '../src/report/svg.js';
 import { decisionCards } from '../src/report/view.js';
 import { runReportCommand } from '../src/commands/report.js';
 
@@ -240,6 +241,9 @@ describe('morning report', () => {
     expect(html).toContain('first-train/abc123def456');
     expect(html).toContain('<svg');
     expect(html).toContain('edge repaired');
+    const svgAt = html.indexOf('<svg');
+    expect(html.indexOf('<line', svgAt)).toBeGreaterThan(svgAt);
+    expect(html.indexOf('<line', svgAt)).toBeLessThan(html.indexOf('<circle', svgAt));
     expect(html).toContain('The numbers');
     expect(md).not.toMatch(/https?:\/\/github\.com/);
     expect(md).not.toMatch(/#\d/);
@@ -387,8 +391,11 @@ describe('morning report', () => {
     expect(md).toMatch(/Clashes with main: 26/);
     expect(md).toMatch(/Draft: 9/);
     expect(md).toMatch(/Checks failed: 6/);
-    expect(md).toContain('<details open><summary>Clashes with main: 26</summary>');
+    expect(md).toContain('<details><summary>Clashes with main: 26</summary>');
+    expect(md).not.toContain('<details open><summary>Clashes with main: 26</summary>');
     expect(md).not.toContain('<details open><summary>Draft: 9</summary>');
+    expect(md).not.toContain('## On the train');
+    expect(html).not.toContain('On the train</h2>');
     expect(md).not.toContain('1111: 1111');
     expect(html).not.toContain('1111: 1111');
     expect(md).toContain('| code of 1527 | passes | fails 2 |');
@@ -404,6 +411,136 @@ describe('morning report', () => {
     const mdNumbers = outputNumbers(md);
     const htmlNumbers = outputNumbers(visibleHtml(html));
     expect([...new Set(htmlNumbers)].sort()).toEqual([...new Set(mdNumbers)].sort());
+  });
+
+  it('uses and for non-rivals and gives each decision a next step', () => {
+    const entries = [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', { open: 0, read: 0, ready: [], notReady: [], clashes: [] }),
+      entry(3, '2024-01-01T22:02:00.000Z', 'round.done', {
+        outcome: 'not-ready',
+        dropped: [],
+        repaired: [],
+        left: 0,
+        needsPerson: [
+          { id: '10+11', kind: 'same-fix', reason: 'Both make the same fix: PR A and PR B agree.' },
+          { id: '12+13', kind: 'opposite', reason: 'They make opposite changes.' },
+          { id: '14+15', kind: 'neighbours', reason: 'A person must decide this pair.' },
+          {
+            id: '20+21',
+            kind: 'neighbours',
+            gateBlame: 21,
+            reason: '21 does not pass the quality gate by itself: The quality gate failed: 49.5% of the new lines are copies, the limit is 3%.',
+          },
+          { id: '30+31', kind: 'lists', reason: 'both repair attempts were refused' },
+          { id: '32+33', kind: 'lists', reason: 'both repair attempts were refused' },
+        ],
+      }),
+      entry(4, '2024-01-01T22:03:00.000Z', 'repair.done', {
+        id: '30+31',
+        outcome: 'needs-person',
+        reason: 'both repair attempts were refused',
+        proof: { branch: 'first-train/pair-abc123def456' },
+        attempts: [],
+        files: [],
+      }),
+      entry(5, '2024-01-01T22:04:00.000Z', 'repair.refused', {
+        id: '30+31',
+        attempt: 2,
+        rule: 'weakened-test',
+        file: 'test/a.test.ts',
+        detail: 'A test was skipped.',
+      }),
+      entry(6, '2024-01-01T22:05:00.000Z', 'repair.refused', {
+        id: '32+33',
+        attempt: 2,
+        rule: 'weakened-test',
+        file: 'test/b.test.ts',
+        detail: 'A test was skipped.',
+      }),
+    ];
+    const facts = readFacts(entries, { queue: 'owner/repo', repo: 'owner/repo' });
+    const md = renderMarkdown(facts, { headline: 'Report', text: 'Text.' });
+    const html = renderHtml(facts, { headline: 'Report', text: 'Text.' });
+
+    expect(md).toContain('### 10 or 11');
+    expect(md).toContain('### 12 or 13');
+    expect(md).toContain('### 14 and 15');
+    expect(md).toContain('### 20 and 21');
+    expect(html).toContain('<span class="or">or</span>');
+    expect(html).toContain('<span class="and">and</span>');
+    expect(md).toContain('Pick one and close the other.');
+    expect(md).toContain('Ask the author of 21 to remove the copied lines, or accept them yourself.');
+    expect(md.toLowerCase()).toContain('it weakened a test in test/a.test.ts');
+    expect(md).not.toContain('Both repair attempts were refused.');
+    const withBranch = facts.decisions.find((item) => item.id === '30+31');
+    expect(withBranch?.action).toBe('Combine them by hand. Tirion\'s attempt is in branch first-train/pair-abc123def456.');
+    const withoutBranch = facts.decisions.find((item) => item.id === '32+33');
+    expect(withoutBranch?.action).toBe('Combine them by hand.');
+  });
+
+  it('keeps only First Train reasons open and leaves the rest closed without reasons', () => {
+    const entries = [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', {
+        open: 5,
+        read: 5,
+        ready: [],
+        notReady: [
+          { number: 1, reason: 'GitHub says it conflicts with main', title: 'Conflict title' },
+          { number: 2, reason: 'draft', title: 'Draft title' },
+        ],
+        clashes: [],
+      }),
+      entry(3, '2024-01-01T22:02:00.000Z', 'round.done', {
+        outcome: 'not-ready',
+        needsPerson: [],
+        repaired: [],
+        left: 0,
+        dropped: [
+          { id: '3', why: { kind: 'gate', reason: 'The quality gate failed: 10% copies.' } },
+          { id: '4', why: { kind: 'crowd', with: ['5'] } },
+          { id: '6', why: { kind: 'hidden-pair', with: '7' } },
+          { id: '8', why: 'both add nearly the same entry: - a / - b' },
+        ],
+      }),
+    ];
+    const facts = readFacts(entries, { queue: 'owner/repo', repo: 'owner/repo' });
+    const md = renderMarkdown(facts, { headline: 'Report', text: 'Text.' });
+    const html = renderHtml(facts, { headline: 'Report', text: 'Text.' });
+
+    expect(md).toContain('<details><summary>Clashes with main: 1</summary>');
+    expect(md).not.toContain('<details open><summary>Clashes with main');
+    expect(md).toContain('- 1: Conflict title');
+    expect(md).not.toContain('GitHub says it conflicts with main');
+    expect(html).toContain('<details class="group"><summary>Clashes with main: 1</summary>');
+    expect(html).not.toContain('GitHub says it conflicts with main');
+    expect(md).toContain('<details open><summary>Quality gate: 1</summary>');
+    expect(md).toContain('<details open><summary>Crowd: 1</summary>');
+    expect(md).toContain('<details open><summary>Checks failed together: 1</summary>');
+    expect(md).toContain('<details open><summary>Nearly the same entry: 1</summary>');
+  });
+
+  it('orders each ring with neighbours near each other', () => {
+    const clashes = [
+      { a: '1', b: '4', files: [], repaired: false, seq: 1 },
+      { a: '4', b: '3', files: [], repaired: false, seq: 2 },
+      { a: '3', b: '2', files: [], repaired: false, seq: 3 },
+    ];
+    expect(ringOrder(['1', '2', '3', '4'], clashes)).toEqual(['1', '4', '3', '2']);
+  });
+
+  it('leaves 12px beside coloured bars', () => {
+    const entries = [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'round.failed', { message: 'The checks did not finish.' }),
+    ];
+    const html = renderHtml(readFacts(entries, { queue: 'owner/repo', repo: 'owner/repo' }), {
+      headline: 'Report',
+      text: 'Text.',
+    });
+    expect(html).toContain('.next.none{border-left:3px solid var(--accent);padding:10px 0 10px 12px');
+    expect(html).toContain('.mistake{border-left:3px solid var(--accent);padding-left:12px');
   });
 
   it('takes titles from the newest round.looked for every number', () => {
