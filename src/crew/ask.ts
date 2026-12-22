@@ -152,6 +152,17 @@ function dataPrompt(instructions: string, data: Record<string, unknown>, id: str
   ].join('\n');
 }
 
+export function fencedJson(text: string): string | null {
+  const open = text.indexOf('```');
+  if (open === -1) return null;
+  let start = open + 3;
+  if (text.slice(start, start + 4).toLowerCase() === 'json') start += 4;
+  while (start < text.length && /\s/.test(text[start]!)) start += 1;
+  const close = text.indexOf('```', start);
+  if (close === -1) return null;
+  return text.slice(start, close).trim();
+}
+
 export function extractJson(text: string): unknown {
   const trimmed = text.trim();
   try {
@@ -159,10 +170,10 @@ export function extractJson(text: string): unknown {
   } catch {
     // look for a fenced block or the first object
   }
-  const fence = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  if (fence !== null) {
+  const block = fencedJson(trimmed);
+  if (block !== null) {
     try {
-      return JSON.parse(fence[1]!.trim());
+      return JSON.parse(block);
     } catch {
       // fall through to braces
     }

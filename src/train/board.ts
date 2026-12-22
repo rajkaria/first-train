@@ -12,6 +12,7 @@ import { locate, type Evidence, type Located } from './locate.js';
 import { againBranchName, emptyOnTop, makeProbe } from './probe.js';
 import { closePublished, updatePublished, type PublishDeps } from './publish.js';
 import { prove, type Proof } from './verify.js';
+import { byText } from '../util/text.js';
 
 export interface BoardInput {
   baseSha: string;
@@ -358,7 +359,7 @@ async function handleNewFailures(
     failures: redFailures(located.runs),
   };
   recordDrop(state, last, why);
-  const shas = crowd.map((car) => car.sha).sort();
+  const shas = crowd.map((car) => car.sha).sort(byText);
   state.memory.put({
     key: crowdKey(shas),
     run: state.ctx.ledger.run,

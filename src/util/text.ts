@@ -16,6 +16,59 @@ export function trimTrailingSlashes(text: string): string {
   return text.slice(0, end);
 }
 
+function validNamePart(part: string): boolean {
+  if (part.length === 0) return false;
+  for (let i = 0; i < part.length; i += 1) {
+    const code = part.charCodeAt(i);
+    const alpha = (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+    if (!alpha && code !== 46 && code !== 95 && code !== 45) return false;
+  }
+  return true;
+}
+
+export function repoFromAddress(value: string): string | null {
+  let text = value.trim();
+  if (text.length === 0) return null;
+  if (text.slice(0, 7).toLowerCase() === 'file://') return null;
+  const schemeAt = text.indexOf('://');
+  if (schemeAt !== -1) {
+    try {
+      const parsed = new URL(text);
+      if (parsed.protocol === 'file:') return null;
+      text = parsed.pathname;
+    } catch {
+      return null;
+    }
+  } else {
+    const colon = text.indexOf(':');
+    if (colon === -1) return null;
+    const slash = text.indexOf('/');
+    if (slash !== -1 && slash < colon) return null;
+    text = text.slice(colon + 1);
+  }
+  text = trimTrailingSlashes(text);
+  let begin = 0;
+  while (begin < text.length && text.charCodeAt(begin) === 0x2f) begin += 1;
+  text = text.slice(begin);
+  if (text.endsWith('.git')) text = text.slice(0, -4);
+  let end = text.length;
+  let name: string | null = null;
+  while (end > 0) {
+    while (end > 0 && text.charCodeAt(end - 1) === 0x2f) end -= 1;
+    if (end === 0) return null;
+    const stop = end;
+    while (end > 0 && text.charCodeAt(end - 1) !== 0x2f) end -= 1;
+    const part = text.slice(end, stop);
+    if (name === null) {
+      name = part;
+    } else {
+      if (!validNamePart(part) || !validNamePart(name)) return null;
+      return `${part}/${name}`;
+    }
+  }
+  return null;
+}
+
 function isControl(code: number): boolean {
   return code <= 0x1f || (code >= 0x7f && code <= 0x9f);
 }

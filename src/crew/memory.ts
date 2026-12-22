@@ -1,5 +1,5 @@
 import { closeSync, existsSync, ftruncateSync, fsyncSync, openSync, readFileSync, writeSync } from 'node:fs';
-import { shortHash } from '../util/text.js';
+import { byText, shortHash } from '../util/text.js';
 
 export interface Verdict {
   key: string;
@@ -19,7 +19,7 @@ export function gateKey(sha: string): string {
 }
 
 export function crowdKey(shas: readonly string[]): string {
-  return `crowd:${shortHash(...[...shas].sort())}`;
+  return `crowd:${shortHash(...[...shas].sort(byText))}`;
 }
 
 function isVerdict(value: unknown): value is Verdict {

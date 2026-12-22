@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { ToolDefinition } from '@future-agi/omega-core';
 import { announce, dispatch, investigate, priceOf } from '../src/crew/agents.js';
+import { extractJson, fencedJson } from '../src/crew/ask.js';
 import type { AskDeps, AskReply, AskRequest, RunModel } from '../src/crew/ask.js';
 import { openLedger, type Ledger } from '../src/ledger/ledger.js';
 import { tempSetup } from './helpers/repo.js';
@@ -328,5 +329,14 @@ describe('agents', () => {
     expect(priceOf('deepseek:deepseek-flash', 1_000_000, 0, peak)).toEqual({ usd: 0.3, priced: true });
     expect(priceOf('deepseek:deepseek-flash', 1_000_000, 0, sunday)).toEqual({ usd: 0.15, priced: true });
     expect(priceOf('other:model', 1_000_000, 1_000_000, quiet)).toEqual({ usd: 0, priced: false });
+  });
+});
+
+describe('fenced JSON', () => {
+  it('finds a fenced json block in an answer', () => {
+    expect(fencedJson('Here it is:\n```json\n{"a":1}\n```\n')).toBe('{"a":1}');
+    expect(fencedJson('```JSON\n{"a":2}\n```')).toBe('{"a":2}');
+    expect(fencedJson('no fence here')).toBeNull();
+    expect(extractJson('```json\n{"a":1}\n```')).toEqual({ a: 1 });
   });
 });

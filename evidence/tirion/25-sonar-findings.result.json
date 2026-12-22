@@ -1,0 +1,16 @@
+{
+  "task": "25-sonar-findings",
+  "model": "deepseek-flash",
+  "exit": 0,
+  "startedAt": "2026-12-22T14:44:29.091Z",
+  "seconds": 275,
+  "usd": 0.015844,
+  "inputTokens": 744876,
+  "outputTokens": 12390,
+  "tools": {
+    "calls": 21,
+    "successes": 18,
+    "errors": 2,
+    "denials": 0
+  }
+}

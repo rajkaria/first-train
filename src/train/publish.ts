@@ -3,7 +3,7 @@ import type { GitHub } from '../github/client.js';
 import type { Repo } from '../git/repo.js';
 import { effect } from '../ledger/effects.js';
 import type { Ledger } from '../ledger/ledger.js';
-import { quietForGitHub } from '../util/text.js';
+import { quietForGitHub, repoFromAddress } from '../util/text.js';
 
 export interface PublishDeps {
   ledger: Ledger;
@@ -26,34 +26,9 @@ function guardBranch(branch: string): void {
   }
 }
 
-function repoFromPushUrl(url: string): string | null {
-  let text = url.trim();
-  if (text.startsWith('file://')) return null;
-  if (text.startsWith('git@')) {
-    const colon = text.indexOf(':');
-    if (colon === -1) return null;
-    text = text.slice(colon + 1);
-  } else if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(text)) {
-    try {
-      const parsed = new URL(text);
-      if (parsed.protocol === 'file:') return null;
-      text = parsed.pathname;
-    } catch {
-      return null;
-    }
-  } else {
-    return null;
-  }
-  text = text.replace(/^\/+/, '').replace(/\/+$/, '').replace(/\.git$/, '');
-  const parts = text.split('/').filter((part) => part.length > 0);
-  if (parts.length < 2) return null;
-  const repo = `${parts[parts.length - 2]}/${parts[parts.length - 1]}`;
-  return /^[\w.-]+\/[\w.-]+$/.test(repo) ? repo : null;
-}
-
 function guardPushUrl(deps: PublishDeps): string {
   const url = deps.pushUrl ?? `https://github.com/${deps.repo}.git`;
-  const other = repoFromPushUrl(url);
+  const other = repoFromAddress(url);
   if (other !== null && other.toLowerCase() !== deps.repo.toLowerCase()) {
     throw new Error(`First Train may only write to ${deps.repo}, not ${other}.`);
   }

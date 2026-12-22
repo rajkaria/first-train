@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { pool } from '../src/util/pool.js';
 import { RunError, run } from '../src/util/run.js';
-import { quietForGitHub, shortHash, shorten } from '../src/util/text.js';
+import { quietForGitHub, repoFromAddress, shortHash, shorten } from '../src/util/text.js';
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -134,5 +134,22 @@ describe('text', () => {
     expect(shorten('a  b\n\tc', 10)).toBe('a b c');
     expect(shorten('abcdefghij', 6)).toBe('abc...');
     expect(shorten('abcdefghij', 6).length).toBeLessThanOrEqual(6);
+  });
+
+  it('reads a repository address from https and ssh addresses', () => {
+    expect(repoFromAddress('https://github.com/owner/repo')).toBe('owner/repo');
+    expect(repoFromAddress('https://github.com/owner/repo.git')).toBe('owner/repo');
+    expect(repoFromAddress('https://github.com/owner/repo/')).toBe('owner/repo');
+    expect(repoFromAddress('git@github.com:owner/repo.git')).toBe('owner/repo');
+    expect(repoFromAddress('ssh://git@github.com/owner/repo.git')).toBe('owner/repo');
+    expect(repoFromAddress('https://github.com/owner/repo///')).toBe('owner/repo');
+    expect(repoFromAddress('not a repo')).toBeNull();
+  });
+
+  it('reads a repository address from a long line of slashes quickly', () => {
+    const slashes = '/'.repeat(200_000);
+    const started = Date.now();
+    expect(repoFromAddress(`https://github.com/${slashes}owner/repo${slashes}`)).toBe('owner/repo');
+    expect(Date.now() - started).toBeLessThan(100);
   });
 });

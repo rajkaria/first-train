@@ -62,7 +62,7 @@ function resultFromChecks(
   baseChecks: CommitChecks,
   checks: CommitChecks,
 ): { light: Light; url: string; newFailures: string[] } {
-  const url = checks.finished ? (checks.runUrl ?? '') : (checks.runUrl ?? '');
+  const url = checks.runUrl ?? '';
   if (!checks.finished) return { light: 'unknown', url, newFailures: [] };
   const verdict = compareChecks(baseChecks, checks);
   if (verdict.unfinished.length > 0) return { light: 'unknown', url, newFailures: [] };

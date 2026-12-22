@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util';
 import { loadConfig, parseConfig, type CheckConfig, type Config } from '../config.js';
 import { WORKFLOW, workflowFile } from '../train/workflow-file.js';
 import { run } from '../util/run.js';
+import { repoFromAddress } from '../util/text.js';
 import { parseRepo, UsageError } from './scan.js';
 
 export interface InitCommandIo {
@@ -95,27 +96,6 @@ async function writeText(file: string, text: string): Promise<void> {
   await writeFile(file, text, 'utf8');
 }
 
-function repoFromRemote(url: string): string | null {
-  let text = url.trim();
-  if (text.length === 0) return null;
-  const looksLikeSsh = text.startsWith('git@') || (/^[^/]+:/.test(text) && !text.includes('://'));
-  if (looksLikeSsh) {
-    const colon = text.indexOf(':');
-    if (colon !== -1) text = text.slice(colon + 1);
-  } else if (text.includes('://')) {
-    try {
-      text = new URL(text).pathname;
-    } catch {
-      return null;
-    }
-  }
-  text = text.replace(/^\/+/, '').replace(/\/+$/, '').replace(/\.git$/, '');
-  const parts = text.split('/').filter((part) => part.length > 0);
-  if (parts.length < 2) return null;
-  const candidate = `${parts[parts.length - 2]}/${parts[parts.length - 1]}`;
-  return /^[\w.-]+\/[\w.-]+$/.test(candidate) ? candidate : null;
-}
-
 async function gitOutput(cwd: string, args: string[]): Promise<string | null> {
   try {
     const result = await run('git', args, { cwd });
@@ -127,7 +107,7 @@ async function gitOutput(cwd: string, args: string[]): Promise<string | null> {
 
 async function originRepo(cwd: string): Promise<string | null> {
   const url = await gitOutput(cwd, ['remote', 'get-url', 'origin']);
-  return url === null ? null : repoFromRemote(url);
+  return url === null ? null : repoFromAddress(url);
 }
 
 async function remoteBase(cwd: string): Promise<string> {

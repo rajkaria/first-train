@@ -3,6 +3,7 @@ import type { RoundCar, RoundState } from './round-model.js';
 import type { Memory } from './decisions.js';
 import type { RepairSummary } from '../train/body.js';
 import { howSummary } from './round-model.js';
+import { byText } from '../util/text.js';
 
 export function singleFromPull(pull: RoundState['ready'][number]): RoundCar {
   return {
@@ -45,7 +46,7 @@ function pairCarFromMemory(
   const numbers = numberList(car.numbers, [fallback.a.numbers[0]!, fallback.b.numbers[0]!]).sort((x, y) => x - y);
   const sources = [fallback.a, fallback.b];
   const approved = sources.every((item) => item.approved);
-  const createdAt = sources.map((item) => item.createdAt).sort()[0] ?? '';
+  const createdAt = sources.map((item) => item.createdAt).sort(byText)[0] ?? '';
   const lines = sources.reduce((sum, item) => sum + item.lines, 0);
   const id = typeof car.id === 'string' && car.id !== '' ? car.id : numbers.join('+');
   return {

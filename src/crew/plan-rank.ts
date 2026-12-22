@@ -1,4 +1,5 @@
 import type { PairCandidate, PlanClash, RoundCar } from './round-model.js';
+import { byText } from '../util/text.js';
 
 interface CandidateScore {
   item: PairCandidate;
@@ -37,7 +38,7 @@ function scoreCandidate(
   const ca = byNumber.get(item.a);
   const cb = byNumber.get(item.b);
   const approved = (ca?.approved === true ? 1 : 0) + (cb?.approved === true ? 1 : 0);
-  const dates = [ca?.createdAt ?? '9999', cb?.createdAt ?? '9999'].sort();
+  const dates = [ca?.createdAt ?? '9999', cb?.createdAt ?? '9999'].sort(byText);
   return { item, onlyEachOther: isolated, approved, oldest: dates[0] ?? '9999' };
 }
 

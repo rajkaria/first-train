@@ -6,6 +6,7 @@ import { loadConfig, type Config } from '../config.js';
 import { openContext, type Context, type ContextOptions } from '../context.js';
 import { readLedger, type Entry, type Ledger } from '../ledger/ledger.js';
 import { night } from '../crew/night.js';
+import { byText } from '../util/text.js';
 import { UsageError } from './scan.js';
 
 export interface NightCommandIo {
@@ -106,7 +107,7 @@ function sortValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sortValue);
   if (typeof value !== 'object' || value === null) return value;
   const out: Record<string, unknown> = {};
-  for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+  for (const key of Object.keys(value as Record<string, unknown>).sort(byText)) {
     if (/token|secret|apikey|api_key|^key$/i.test(key)) continue;
     out[key] = sortValue((value as Record<string, unknown>)[key]);
   }
@@ -249,7 +250,7 @@ function wrapLedger(ledger: Ledger, io: NightCommandIo): Ledger {
 export function startCaffeinate(io: NightCommandIo): void {
   if (process.platform !== 'darwin') return;
   try {
-    const child = spawn('caffeinate', ['-i', '-w', String(process.pid)], {
+    const child = spawn('/usr/bin/caffeinate', ['-i', '-w', String(process.pid)], {
       stdio: 'ignore',
       shell: false,
     });
