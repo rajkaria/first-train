@@ -188,6 +188,7 @@ export async function runDrill(options: DrillOptions = {}): Promise<DrillResult>
     const { rows } = await runKills(setup, killPoints, options, setChild);
     const world = await readWorld(setup.drill.worldFile);
     const ledgerFile = join(setup.drill.runDir, 'ledger.jsonl');
+    const controlLedgerFile = join(setup.control.runDir, 'ledger.jsonl');
     const sha = latestTrainSha(ledgerFile);
     const drillTree = sha === null ? null : await treeOf(setup.drill.mirror, sha);
     const comparisons = compareDrill({
@@ -196,6 +197,7 @@ export async function runDrill(options: DrillOptions = {}): Promise<DrillResult>
       controlCounts: control.counts,
       world,
       ledgerFile,
+      controlLedgerFile,
     });
     const ok = comparisons.every((item) => item.ok);
     const keptRoot = keep ? root : null;

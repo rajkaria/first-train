@@ -827,4 +827,25 @@ describe('repairPair', () => {
     expect(result.outcome).toBe('repaired');
     expect(result.attempts[0]?.findings.some((finding) => finding.rule === 'lost-test-line')).toBe(false);
   });
+
+  it('does not write a second attempt or done line when the same pair is replayed', async () => {
+    const clash = await contentClash();
+    const mender = makeMender(() => ({ outcome: 'edited', write: goodWrite }));
+    const { ctx } = await buildContext(clash, { mend: mender });
+    const input = {
+      baseSha: clash.baseSha,
+      baseChecks: passedBaseChecks(clash.baseSha),
+      a: clash.a,
+      b: clash.b,
+    };
+    const first = await repairPair(ctx, input);
+    const second = await repairPair(ctx, input);
+    expect(first.outcome).toBe('repaired');
+    expect(second.outcome).toBe('repaired');
+    const entries = ctx.ledger.entries();
+    expect(entries.filter((entry) => entry.kind === 'repair.attempt')).toHaveLength(1);
+    expect(entries.filter((entry) => entry.kind === 'repair.done')).toHaveLength(1);
+    expect(typeof entries.find((entry) => entry.kind === 'repair.attempt')?.key).toBe('string');
+    expect(typeof entries.find((entry) => entry.kind === 'repair.done')?.key).toBe('string');
+  });
 });

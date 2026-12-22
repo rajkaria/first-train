@@ -1,4 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { readLedger } from '../ledger/ledger.js';
+import { entryKey } from '../ledger/keys.js';
+import { spendEntries } from '../crew/budget.js';
 import type { WorldCounts, WorldModelCall, WorldState } from './world.js';
 
 export interface ComparisonLine {
@@ -13,6 +16,7 @@ export interface CompareInput {
   controlCounts: WorldCounts;
   world: WorldState;
   ledgerFile: string;
+  controlLedgerFile: string;
 }
 
 function line(name: string, ok: boolean, detail: string): ComparisonLine {
@@ -50,6 +54,39 @@ function checkLedger(file: string): ComparisonLine {
     }
   }
   return line(name, true, '');
+}
+
+function checkRepairDone(file: string): ComparisonLine {
+  const name = 'No pair has two repair.done lines';
+  if (!existsSync(file)) return line(name, false, 'the ledger file is missing');
+  try {
+    const seen = new Set<string>();
+    for (const entry of readLedger(file)) {
+      if (entry.kind !== 'repair.done') continue;
+      const id = typeof entry.id === 'string' && entry.id !== '' ? entry.id : entryKey(entry);
+      if (seen.has(id)) return line(name, false, `repeated repair.done for ${id}`);
+      seen.add(id);
+    }
+    return line(name, true, '');
+  } catch (error) {
+    return line(name, false, error instanceof Error ? error.message : String(error));
+  }
+}
+
+function ledgerSpend(file: string): number {
+  if (!existsSync(file)) return 0;
+  try {
+    return spendEntries(readLedger(file));
+  } catch {
+    return 0;
+  }
+}
+
+function checkCost(controlFile: string, drillFile: string): ComparisonLine {
+  const name = 'Total cost matches the control';
+  const control = ledgerSpend(controlFile);
+  const drill = ledgerSpend(drillFile);
+  return line(name, control === drill, control === drill ? '' : `control $${String(control)}, drill $${String(drill)}`);
 }
 
 function checkPushes(world: WorldState): ComparisonLine {
@@ -137,6 +174,8 @@ export function compareDrill(input: CompareInput): ComparisonLine[] {
     checkPulls(input.world),
     checkModels(input.world),
     checkLedger(input.ledgerFile),
+    checkRepairDone(input.ledgerFile),
     checkCounts(input.controlCounts, input.world.counts),
+    checkCost(input.controlLedgerFile, input.ledgerFile),
   ];
 }

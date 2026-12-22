@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import type { Context } from '../context.js';
 import type { Entry } from '../ledger/ledger.js';
+import { trainBuiltKey, writeKeyed } from '../ledger/keys.js';
 import { crowdKey, gateKey, openMemory, pairKey } from '../crew/memory.js';
 import { resolveSha } from '../git/repo.js';
 import { duplicationLimit, gateBlameIssues, type GateIssue } from '../sonar/gate.js';
@@ -290,12 +291,13 @@ async function reproveFlaky(
   const again = state.input.again === true ? 5 : 3;
   const sha = await emptyOnTop(state.ctx, proof.sha, `First Train: prove again ${again}`);
   const branch = againBranchName(state.baseSha, cars, again);
-  state.ctx.ledger.write('train.built', {
+  const built = {
     try: state.tries,
     branch,
     sha,
     ids: cars.map((car) => car.id),
-  });
+  };
+  writeKeyed(state.ctx.ledger, 'train.built', trainBuiltKey(built), built);
   const second = await prove(state.ctx, {
     sha,
     branch,
@@ -455,12 +457,13 @@ async function step(state: State, cars: Car[]): Promise<Action> {
     return { kind: 'done', result: finish(state, 'empty', 'No car is left to board.', null, []) };
   }
   const refs = await trainRefs(state, coupled.sha, boarded);
-  state.ctx.ledger.write('train.built', {
+  const built = {
     try: state.tries,
     branch: refs.branch,
     sha: refs.sha,
     ids: boarded.map((car) => car.id),
-  });
+  };
+  writeKeyed(state.ctx.ledger, 'train.built', trainBuiltKey(built), built);
   const proof = await prove(state.ctx, {
     sha: refs.sha,
     branch: refs.branch,

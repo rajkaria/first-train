@@ -4,6 +4,7 @@ import { compareChecks } from './baseline.js';
 import { waitForChecks, type CheckDeps, type CommitChecks } from './checks.js';
 import { couple, type Car } from './couple.js';
 import type { Light, Probe } from './locate.js';
+import { checksDoneKey, writeKeyed } from '../ledger/keys.js';
 import { publishBranch, type PublishDeps } from './publish.js';
 import { shortHash } from '../util/text.js';
 
@@ -94,14 +95,15 @@ export function makeProbe(
     const checks = await waitForChecks(checkDeps(ctx), sha, {
       timeoutMs: (ctx.config.checkMinutes + CHECKS_SLACK_MINUTES) * 60_000,
     });
-    ctx.ledger.write('checks.done', {
+    const facts = {
       sha,
       role: 'probe',
       branch,
       finished: checks.finished,
       runUrl: checks.runUrl,
       checks,
-    });
+    };
+    writeKeyed(ctx.ledger, 'checks.done', checksDoneKey(facts), facts);
     return resultFromChecks(input.baseChecks, checks);
   };
 }

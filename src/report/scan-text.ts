@@ -43,7 +43,8 @@ export function scanText(result: ScanResult, options?: ScanTextOptions): string 
     for (const [number, entry] of entries.slice(0, 15)) {
       const others = [...entry.with].sort((a, b) => a - b).map((n) => `#${n}`).join(', ');
       const title = titles.get(number) ?? '';
-      lines.push(`#${number}  ${entry.count} clashes  ${title}  clashes with ${others}`);
+      const clashWord = entry.count === 1 ? 'clash' : 'clashes';
+      lines.push(`#${number}  ${entry.count} ${clashWord}  ${title}  clashes with ${others}`);
     }
     if (entries.length > 15) {
       lines.push(`${entries.length - 15} more clash too. Use --json to see all of them.`);

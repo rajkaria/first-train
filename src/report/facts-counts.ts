@@ -1,18 +1,26 @@
 import type { Entry } from '../ledger/ledger.js';
+import { entryKey } from '../ledger/keys.js';
 import { arr, idNumbers, num, obj, roundUsd, str, strings } from './facts-helpers.js';
 import type { ClashFact, ErrorFact, Facts, GapFact, RefusedFact, RepairFact, RoleSpend } from './facts-types.js';
 
 export function readRefused(entries: readonly Entry[]): RefusedFact[] {
-  return entries
-    .filter((entry) => entry.kind === 'repair.refused')
-    .map((entry) => ({
+  const seen = new Set<string>();
+  const refused: RefusedFact[] = [];
+  for (const entry of entries) {
+    if (entry.kind !== 'repair.refused') continue;
+    const key = entryKey(entry);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    refused.push({
       id: str(entry.id),
       rule: str(entry.rule),
       file: str(entry.file),
       detail: str(entry.detail),
       attempt: num(entry.attempt),
       seq: entry.seq,
-    }));
+    });
+  }
+  return refused;
 }
 
 export function readErrors(entries: readonly Entry[]): ErrorFact[] {
@@ -40,8 +48,12 @@ export function readErrors(entries: readonly Entry[]): ErrorFact[] {
 
 export function readSpend(entries: readonly Entry[]): { total: number; byRole: RoleSpend[] } {
   const map = new Map<string, RoleSpend>();
+  const seen = new Set<string>();
   for (const entry of entries) {
     if (entry.kind !== 'agent.asked') continue;
+    const key = entryKey(entry);
+    if (seen.has(key)) continue;
+    seen.add(key);
     const role = str(entry.role) || 'unknown';
     const current = map.get(role) ?? { role, usd: 0, tokensIn: 0, tokensOut: 0, calls: 0, seqs: [] };
     current.usd += num(entry.usd);
@@ -67,17 +79,24 @@ export function readPulls(entries: readonly Entry[]): {
   closed: number;
   closedSeqs: number[];
 } {
-  let checksRun = 0;
   let checksSeq: number | null = null;
   let checkJobs = 0;
+  const seenChecks = new Set<string>();
   const openedSeqs: number[] = [];
   const closedSeqs: number[] = [];
+  let checksRun = 0;
   for (const entry of entries) {
     if (entry.kind === 'checks.done') {
-      checksRun += 1;
-      checksSeq = entry.seq;
-      const results = arr(obj(entry.checks)?.results ?? entry.results);
-      checkJobs += results.length;
+      const key = entryKey(entry);
+      if (seenChecks.has(key)) {
+        if (checksSeq === null || entry.seq > checksSeq) checksSeq = entry.seq;
+      } else {
+        seenChecks.add(key);
+        checksRun += 1;
+        checksSeq = entry.seq;
+        const results = arr(obj(entry.checks)?.results ?? entry.results);
+        checkJobs += results.length;
+      }
     }
     if (entry.kind !== 'effect.done') continue;
     const what = str(entry.what);

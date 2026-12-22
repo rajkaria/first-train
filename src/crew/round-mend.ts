@@ -8,6 +8,7 @@ import { investigate, type ClashKind } from './detective.js';
 import { pairKey } from './memory.js';
 import { runEntries } from './decisions.js';
 import type { AskDeps, RunModel } from './ask.js';
+import { checksDoneKey, writeKeyed } from '../ledger/keys.js';
 import { ensureBudgetLogged, overBudget } from './budget.js';
 import { memoryOf, howSummary, type MendEntry, type MendState, type NeedsPerson, type PairCandidate, type RepairedDetail, type RoundCar, type RoundState } from './round-model.js';
 
@@ -105,14 +106,15 @@ async function crossRun(
       sha,
       { timeoutMs: (ctx.config.checkMinutes + 15) * 60_000 },
     );
-    ctx.ledger.write('checks.done', {
+    const facts = {
       sha,
       role: 'cross',
       branch: name,
       finished: checks.finished,
       runUrl: checks.runUrl,
       checks,
-    });
+    };
+    writeKeyed(ctx.ledger, 'checks.done', checksDoneKey(facts), facts);
     if (!checks.finished) return { light: 'unknown', url: checks.runUrl ?? '', newFailures: [] };
     const verdict = compareChecks(baseChecks, checks);
     if (verdict.unfinished.length > 0) return { light: 'unknown', url: checks.runUrl ?? '', newFailures: [] };

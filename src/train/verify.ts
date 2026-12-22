@@ -6,6 +6,7 @@ import type { Gate, GateDeps } from '../sonar/gate.js';
 import { waitForGate, gateBlameIssues } from '../sonar/gate.js';
 import { compareChecks, type Verdict } from './baseline.js';
 import { waitForChecks, type CommitChecks, type CheckDeps } from './checks.js';
+import { checksDoneKey, gateDoneKey, writeKeyed } from '../ledger/keys.js';
 import { publishBranch, publishPull, type PublishDeps } from './publish.js';
 import { shortHash } from '../util/text.js';
 
@@ -65,14 +66,15 @@ export async function baseline(ctx: Context, baseSha: string): Promise<CommitChe
   const checks = await waitForChecks(checkDeps(ctx), sha, {
     timeoutMs: (ctx.config.checkMinutes + CHECKS_SLACK_MINUTES) * 60_000,
   });
-  ctx.ledger.write('checks.done', {
+  const facts = {
     sha,
     role: 'base',
     branch,
     finished: checks.finished,
     runUrl: checks.runUrl,
     checks,
-  });
+  };
+  writeKeyed(ctx.ledger, 'checks.done', checksDoneKey(facts), facts);
   return checks;
 }
 
@@ -127,7 +129,7 @@ export async function prove(
       : Promise.resolve(null);
     const [checks, gate] = await Promise.all([checksPromise, gatePromise]);
 
-    ctx.ledger.write('checks.done', {
+    const checksFacts = {
       sha,
       role: 'pair',
       branch: input.branch,
@@ -136,9 +138,11 @@ export async function prove(
       finished: checks.finished,
       runUrl: checks.runUrl,
       checks,
-    });
+    };
+    writeKeyed(ctx.ledger, 'checks.done', checksDoneKey(checksFacts), checksFacts);
     if (gate !== null) {
-      ctx.ledger.write('gate.done', { sha, pull: pull.number, pullUrl: pull.url, gate });
+      const gateFacts = { sha, pull: pull.number, pullUrl: pull.url, gate };
+      writeKeyed(ctx.ledger, 'gate.done', gateDoneKey(gateFacts), gateFacts);
     }
 
     const verdict = compareChecks(input.baseChecks, checks);

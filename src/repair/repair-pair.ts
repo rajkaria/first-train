@@ -5,6 +5,7 @@ import { gateKey, openMemory } from '../crew/memory.js';
 import type { Context } from '../context.js';
 import { commitMerge } from '../git/merge.js';
 import { effect } from '../ledger/effects.js';
+import { writeKeyed } from '../ledger/keys.js';
 import { needsPerson } from '../queue/scout.js';
 import { pairBody } from '../train/body.js';
 import { pairBranch, type Car } from '../train/couple.js';
@@ -116,9 +117,16 @@ function emptyInspection(): Inspection {
   return { ok: false, findings: [], kept: { a: 0, b: 0 } };
 }
 
-async function logRefused(ctx: Context, id: string, attempt: number, findings: readonly Finding[]): Promise<void> {
+async function logRefused(
+  ctx: Context,
+  id: string,
+  attempt: number,
+  findings: readonly Finding[],
+  commits: string,
+): Promise<void> {
   for (const finding of findings) {
-    ctx.ledger.write('repair.refused', {
+    const key = `${id}:${attempt}:${commits}:${finding.rule}:${finding.file}:${finding.detail}`;
+    writeKeyed(ctx.ledger, 'repair.refused', key, {
       id,
       attempt,
       rule: finding.rule,
@@ -375,6 +383,7 @@ async function runTirionAttempts(
   how: PairResult['how'],
   id: string,
   files: string[],
+  commits: string,
 ): Promise<PairResult> {
   const attempts: AttemptFacts[] = [];
   let usd = 0;
@@ -391,7 +400,7 @@ async function runTirionAttempts(
       usd: step.usd,
       findings: step.inspection.findings,
     });
-    ctx.ledger.write('repair.attempt', {
+    writeKeyed(ctx.ledger, 'repair.attempt', `${id}:${attempt}:${commits}`, {
       id,
       attempt,
       outcome: step.outcome,
@@ -438,17 +447,21 @@ async function runTirionAttempts(
       }
       lastTree = step.tree;
       lastRefusal = accepted.feedback || accepted.reason;
-      await logRefused(ctx, id, attempt, [
-        { rule: 'checks-or-gate', file: '', detail: lastRefusal },
-      ]);
+      await logRefused(
+        ctx,
+        id,
+        attempt,
+        [{ rule: 'checks-or-gate', file: '', detail: lastRefusal }],
+        commits,
+      );
       continue;
     }
-    await logRefused(ctx, id, attempt, step.inspection.findings);
+    await logRefused(ctx, id, attempt, step.inspection.findings, commits);
   }
   return result(id, 'needs-person', 'both repair attempts were refused', how, files, null, null, attempts, usd);
 }
 
-async function run(ctx: Context, input: RunInput): Promise<PairResult> {
+async function run(ctx: Context, input: RunInput, commits: string): Promise<PairResult> {
   const id = `${input.a.number}+${input.b.number}`;
   const clash = await openClash(ctx.git, { baseSha: input.baseSha, a: input.a, b: input.b });
   const files = clash.clashing.map((file) => file.path);
@@ -467,7 +480,7 @@ async function run(ctx: Context, input: RunInput): Promise<PairResult> {
     return listOnly(ctx, id, clash, listMerged, files, [], 0, input.baseChecks);
   }
   const how: PairResult['how'] = listMerged.size > 0 ? 'lists+tirion' : 'tirion';
-  return runTirionAttempts(ctx, input, clash, listMerged, how, id, files);
+  return runTirionAttempts(ctx, input, clash, listMerged, how, id, files, commits);
 }
 
 interface MendStored {
@@ -730,8 +743,9 @@ function stripText(text: string, max = 200): string {
   return `${text.slice(0, max - 3)}...`;
 }
 
-function logDone(ctx: Context, outcome: PairResult): void {
-  ctx.ledger.write('repair.done', {
+function logDone(ctx: Context, outcome: PairResult, commits: string): void {
+  const attemptNumbers = outcome.attempts.map((attempt) => attempt.attempt).join(',');
+  writeKeyed(ctx.ledger, 'repair.done', `${outcome.id}:${attemptNumbers}:${commits}`, {
     id: outcome.id,
     outcome: outcome.outcome,
     retryable: outcome.retryable,
@@ -781,8 +795,9 @@ export async function repairPair(
   ctx: Context,
   input: { baseSha: string; baseChecks: CommitChecks; a: Side; b: Side; failures?: string[] },
 ): Promise<PairResult> {
-  const outcome = await run(ctx, input);
+  const commits = shortHash(input.baseSha, input.a.sha, input.b.sha);
+  const outcome = await run(ctx, input, commits);
   storeGateBlame(ctx, input, outcome);
-  logDone(ctx, outcome);
+  logDone(ctx, outcome, commits);
   return outcome;
 }

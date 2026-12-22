@@ -1,4 +1,5 @@
 import type { Entry } from '../ledger/ledger.js';
+import { entryKey } from '../ledger/keys.js';
 import { idNumbers, num, obj, roundUsd, str, strings, type Obj } from './facts-helpers.js';
 import type { RepairFact } from './facts-types.js';
 
@@ -42,13 +43,13 @@ export function readRepairs(
   titles: Map<string, string>,
   queue: string,
 ): RepairFact[] {
-  const byId = new Map<string, Entry>();
+  const byKey = new Map<string, Entry>();
   for (const entry of entries) {
     if (entry.kind !== 'repair.done') continue;
-    byId.set(str(entry.id), entry);
+    byKey.set(entryKey(entry), entry);
   }
   const repairs: RepairFact[] = [];
-  for (const entry of byId.values()) {
+  for (const entry of byKey.values()) {
     const id = str(entry.id);
     const car = obj(entry.car);
     const proof = obj(entry.proof);
