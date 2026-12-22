@@ -9,7 +9,7 @@ export function cleanRunId(run: string): string {
 }
 
 export function withRunLine(message: string, run: string): string {
-  const body = message.replace(/\s+$/, '');
+  const body = message.trimEnd();
   return `${body}\n\nFirst-Train-Run: ${cleanRunId(run)}`;
 }
 

@@ -93,7 +93,7 @@ More in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Who wrote this
 
-Tirion wrote the source and the tests, one task for each session. The prompts, results and session exports are in [evidence/tirion](evidence/tirion). Claude Code planned the work, wrote the prompts, reviewed the results, ran the tests, and wrote by hand: this README, the licence, `ci.yml`, `AGENTS.md`, the config files, the first version of `docs/DESIGN.md` and of `src/types.ts`, `scripts/tirion-task.mjs`, the build order in `package.json`, one merge in `src/report/view.ts` and one sort order in `src/crew/budget.ts`. DeepSeek is the model behind Tirion and the Omega agents.
+Tirion wrote the source and the tests, one task for each session. The prompts, results and session exports are in [evidence/tirion](evidence/tirion). Claude Code planned the work, wrote the prompts, reviewed the results, ran the tests, and wrote by hand: this README, the licence, `ci.yml`, `AGENTS.md`, the config files, the first version of `docs/DESIGN.md` and of `src/types.ts`, `scripts/tirion-task.mjs`, the build order in `package.json`, one merge in `src/report/view.ts` one sort order in `src/crew/budget.ts` and one `trimEnd` in `src/util/text.ts`. DeepSeek is the model behind Tirion and the Omega agents.
 
 Built for the WeMakeDevs Night Shift hackathon, December 2026.
 
