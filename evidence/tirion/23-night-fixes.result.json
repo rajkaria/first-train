@@ -1,0 +1,16 @@
+{
+  "task": "23-night-fixes",
+  "model": "deepseek-flash",
+  "exit": 0,
+  "startedAt": "2026-12-22T13:50:44.830Z",
+  "seconds": 1231,
+  "usd": 0.136043,
+  "inputTokens": 12505754,
+  "outputTokens": 121972,
+  "tools": {
+    "calls": 143,
+    "successes": 135,
+    "errors": 6,
+    "denials": 0
+  }
+}

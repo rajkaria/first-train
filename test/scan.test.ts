@@ -142,6 +142,38 @@ describe('scan', () => {
     expect(fake.calls.some((call) => call.method === 'syncFork')).toBe(false);
   });
 
+  it('shows soft list clashes as code joinable and boards both', async () => {
+    const { source, cache } = await setup();
+    await source.write('CHANGELOG.md', '# Changelog\n- base\n');
+    await source.commitAll('base');
+    await source.branch('pr1');
+    await source.branch('pr2');
+    await source.checkout('pr1');
+    await source.write('CHANGELOG.md', '# Changelog\n- base\n- Added one\n');
+    const pr1 = await source.commitAll('pr1');
+    await source.checkout('pr2');
+    await source.write('CHANGELOG.md', '# Changelog\n- base\n- Added two\n');
+    const pr2 = await source.commitAll('pr2');
+    await source.checkout('main');
+    await source.repo.git(['update-ref', 'refs/pull/1/head', pr1]);
+    await source.repo.git(['update-ref', 'refs/pull/2/head', pr2]);
+    const fake = createFakeGitHub();
+    fake.state.pulls = [pull(1), pull(2)];
+
+    const result = await scan({
+      repo: 'owner/repo',
+      github: fake.github,
+      cacheDir: cache,
+      cloneUrl: source.dir,
+    });
+
+    expect(result.clashes).toEqual([{ a: 1, b: 2, files: ['CHANGELOG.md'], soft: true }]);
+    expect(result.train).toEqual([1, 2]);
+    const text = scanText(result);
+    expect(text).toContain('code can join these');
+    expect(text).toContain('Of 1 clashes, 0 are hard and 1 code can join these.');
+  });
+
   it('says none clash when the queue is clean', async () => {
     const { source, cache } = await setup();
     await source.write('a.txt', 'a\n');

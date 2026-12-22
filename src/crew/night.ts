@@ -1,214 +1,72 @@
-import { readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { Context } from '../context.js';
-import { ensureBudgetLogged, overBudget, spendUsd } from './budget.js';
+import { ensureBudgetLogged, overBudget } from './budget.js';
 import { acquireNightLock } from './night-lock.js';
 import { runRound } from './round.js';
-import type { RoundResult } from './round-model.js';
-import { run } from '../util/run.js';
+import { ALIVE_TICK_MS, makeTracker, sleepWithAlive, timerTick } from './night-clock.js';
+import type { NightOptions, NightResult } from './night-types.js';
+import {
+  awaitRound,
+  firstTrainCommit,
+  firstTrainVersion,
+  hideKeys,
+  messageOf,
+  noteProgress,
+  progressSeen,
+  stackOf,
+  stoppedBy,
+  stripKeys,
+  totals,
+} from './night-runtime.js';
 
-export interface NightOptions {
-  until: Date;
-  rescanMinutes: number;
-  stopWhenDone?: boolean;
-  signal?: AbortSignal;
-  now?: () => Date;
-  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
-}
+export type { NightOptions, NightResult } from './night-types.js';
+export { defaultSleep } from './sleep.js';
 
-export interface NightResult {
-  rounds: number;
-  stopped: 'time' | 'signal' | 'done';
-}
-
-const ALIVE_MS = 5 * 60_000;
 const BACKOFF_MAX_MS = 15 * 60_000;
 const BACKOFF_START_MS = 60_000;
 
-interface Tracker {
-  step: string;
-  startMs: number;
-  lastAliveMs: number;
-}
-
-function stoppedBy(signal: AbortSignal | undefined): boolean {
-  return signal?.aborted === true;
-}
-
-function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
-  if (ms <= 0) return Promise.resolve();
-  return new Promise((resolve, reject) => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const onAbort = (): void => {
-      if (timer !== undefined) clearTimeout(timer);
-      reject(new Error('The night was stopped.'));
-    };
-    if (signal?.aborted === true) {
-      onAbort();
-      return;
-    }
-    signal?.addEventListener('abort', onAbort, { once: true });
-    timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    timer.unref?.();
-  });
-}
-
-async function raceSleep(
-  sleep: (ms: number, signal?: AbortSignal) => Promise<void>,
-  ms: number,
-  signal: AbortSignal | undefined,
-): Promise<void> {
-  if (signal === undefined) {
-    await sleep(ms).catch(() => undefined);
-    return;
-  }
-  if (signal.aborted) return;
-  let onAbort: (() => void) | undefined;
-  const stopped = new Promise<void>((resolve) => {
-    onAbort = () => resolve();
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
-  try {
-    await Promise.race([sleep(ms, signal).catch(() => undefined), stopped]);
-  } finally {
-    if (onAbort !== undefined) signal.removeEventListener('abort', onAbort);
-  }
-}
-
-function writeAlive(ctx: Context, tracker: Tracker, nowMs: number): void {
-  const memory = process.memoryUsage();
-  const uptimeSeconds = Math.max(0, (nowMs - tracker.startMs) / 1000);
-  tracker.lastAliveMs = nowMs;
-  ctx.ledger.write('night.alive', {
-    uptimeSeconds,
-    uptime: uptimeSeconds,
-    memoryMb: Math.round(memory.rss / 1_048_576),
-    memoryBytes: memory.rss,
-    step: tracker.step,
-  });
-}
-
-function maybeAlive(ctx: Context, tracker: Tracker, now: () => Date): void {
-  const nowMs = now().getTime();
-  if (nowMs - tracker.lastAliveMs >= ALIVE_MS) writeAlive(ctx, tracker, nowMs);
-}
-
-async function sleepWithAlive(
+async function waitFor(
   ctx: Context,
   options: NightOptions,
-  tracker: Tracker,
-  ms: number,
-): Promise<boolean> {
-  const now = options.now ?? (() => new Date());
-  const sleep = options.sleep ?? defaultSleep;
-  let remaining = ms;
-  while (remaining > 0) {
-    if (stoppedBy(options.signal)) return false;
-    const chunk = Math.min(remaining, ALIVE_MS);
-    await raceSleep(sleep, chunk, options.signal);
-    remaining -= chunk;
-    if (stoppedBy(options.signal)) return false;
-    maybeAlive(ctx, tracker, now);
-  }
-  return true;
+  tracker: ReturnType<typeof makeTracker>,
+  wait: number,
+): Promise<'ok' | 'signal'> {
+  if (wait <= 0) return 'ok';
+  const ok = await sleepWithAlive(ctx, options, tracker, wait);
+  return ok ? 'ok' : 'signal';
 }
 
-function stripKeys(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(stripKeys);
-  if (typeof value !== 'object' || value === null) return value;
-  const out: Record<string, unknown> = {};
-  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-    if (/token|secret|apikey|api_key|^key$/i.test(key)) continue;
-    out[key] = stripKeys(item);
-  }
-  return out;
-}
-
-async function firstTrainVersion(): Promise<string> {
-  try {
-    const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-    const text = await readFile(join(root, 'package.json'), 'utf8');
-    const value = JSON.parse(text) as { version?: unknown };
-    return typeof value.version === 'string' ? value.version : '0.0.0';
-  } catch {
-    return '0.0.0';
-  }
-}
-
-async function firstTrainCommit(): Promise<string | null> {
-  try {
-    const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-    const result = await run('git', ['rev-parse', 'HEAD'], { cwd: root, timeoutMs: 5000 });
-    const commit = result.stdout.trim();
-    return commit === '' ? null : commit;
-  } catch {
-    return null;
-  }
-}
-
-async function awaitRound(
-  roundPromise: Promise<RoundResult>,
-  signal: AbortSignal | undefined,
-): Promise<{ kind: 'ok'; value: RoundResult } | { kind: 'error'; error: unknown } | { kind: 'signal' }> {
-  if (signal === undefined) {
-    try {
-      return { kind: 'ok', value: await roundPromise };
-    } catch (error) {
-      return { kind: 'error', error };
-    }
-  }
-  if (signal.aborted) return { kind: 'signal' };
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (value: { kind: 'ok'; value: RoundResult } | { kind: 'error'; error: unknown } | { kind: 'signal' }): void => {
-      if (settled) return;
-      settled = true;
-      signal.removeEventListener('abort', onAbort);
-      resolve(value);
-    };
-    const onAbort = (): void => finish({ kind: 'signal' });
-    signal.addEventListener('abort', onAbort, { once: true });
-    roundPromise.then(
-      (value) => finish({ kind: 'ok', value }),
-      (error) => finish({ kind: 'error', error }),
-    );
+async function writeStart(ctx: Context, options: NightOptions): Promise<void> {
+  const previousStarts = ctx.ledger.entries().filter((entry) => entry.kind === 'night.start').length;
+  ctx.ledger.write('night.start', {
+    until: options.until.toISOString(),
+    config: stripKeys(ctx.config),
+    version: await firstTrainVersion(),
+    commit: await firstTrainCommit(),
+    platform: process.platform,
+    arch: process.arch,
+    restart: previousStarts > 0,
+    restarts: previousStarts,
   });
 }
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function stackOf(error: unknown): string {
-  return error instanceof Error && typeof error.stack === 'string' ? error.stack : '';
-}
-
-function hideKeys(ctx: Context, text: string): string {
-  const secrets = [ctx.token, ...Object.values(ctx.modelKeys), ctx.gate?.token ?? ''];
-  let out = text;
-  for (const secret of secrets) {
-    if (typeof secret === 'string' && secret.length >= 8) out = out.split(secret).join('[hidden]');
-  }
-  return out;
-}
-
-function totals(ctx: Context): { usd: number; roundsTotal: number } {
-  const entries = ctx.ledger.entries();
-  const roundsTotal = entries.filter((entry) => entry.kind === 'round.done' || entry.kind === 'round.same').length;
-  return { usd: spendUsd(ctx.ledger), roundsTotal };
+async function backoff(
+  ctx: Context,
+  options: NightOptions,
+  tracker: ReturnType<typeof makeTracker>,
+  backoffMs: number,
+  cutoffMs: number,
+  now: () => Date,
+): Promise<'ok' | 'signal'> {
+  const wait = Math.min(backoffMs, Math.max(0, cutoffMs - now().getTime()));
+  return waitFor(ctx, options, tracker, wait);
 }
 
 export async function night(ctx: Context, options: NightOptions): Promise<NightResult> {
   const now = options.now ?? (() => new Date());
   const startMs = now().getTime();
-  const tracker: Tracker = { step: 'start', startMs, lastAliveMs: startMs };
+  const tracker = makeTracker(startMs);
   const release = await acquireNightLock(ctx.runDir);
-  const timer = setInterval(() => maybeAlive(ctx, tracker, now), 60_000);
-  timer.unref?.();
+  const timer = setInterval(() => timerTick(ctx, tracker, now), ALIVE_TICK_MS);
   let rounds = 0;
   let failedRounds = 0;
   let stopped: NightResult['stopped'] = 'time';
@@ -219,18 +77,9 @@ export async function night(ctx: Context, options: NightOptions): Promise<NightR
   const untilMs = options.until.getTime();
   const cutoffMs = untilMs - 15 * 60_000;
   const rescanMinutes = options.rescanMinutes > 0 ? options.rescanMinutes : ctx.config.rescanMinutes ?? 20;
+  const seen = progressSeen(ctx);
   try {
-    const previousStarts = ctx.ledger.entries().filter((entry) => entry.kind === 'night.start').length;
-    ctx.ledger.write('night.start', {
-      until: options.until.toISOString(),
-      config: stripKeys(ctx.config),
-      version: await firstTrainVersion(),
-      commit: await firstTrainCommit(),
-      platform: process.platform,
-      arch: process.arch,
-      restart: previousStarts > 0,
-      restarts: previousStarts,
-    });
+    await writeStart(ctx, options);
     ensureBudgetLogged(ctx);
     while (true) {
       if (stoppedBy(options.signal)) {
@@ -272,13 +121,9 @@ export async function night(ctx: Context, options: NightOptions): Promise<NightR
           stack: hideKeys(ctx, stackOf(raced.error)),
         });
         tracker.step = 'backoff';
-        const wait = Math.min(backoffMs, Math.max(0, cutoffMs - now().getTime()));
-        if (wait > 0) {
-          const ok = await sleepWithAlive(ctx, options, tracker, wait);
-          if (!ok) {
-            stopped = 'signal';
-            break;
-          }
+        if ((await backoff(ctx, options, tracker, backoffMs, cutoffMs, now)) === 'signal') {
+          stopped = 'signal';
+          break;
         }
         backoffMs = Math.min(backoffMs * 2, BACKOFF_MAX_MS);
         continue;
@@ -292,11 +137,15 @@ export async function night(ctx: Context, options: NightOptions): Promise<NightR
         stopped = 'done';
         break;
       }
-      if (result.left > 0 && !overBudget(ctx)) continue;
+      const progressed = noteProgress(ctx, result, seen);
+      if (result.left > 0 && progressed && !overBudget(ctx)) continue;
+      const noProgress = result.left > 0 && !progressed;
       tracker.step = 'waiting';
       const nextMs = roundStartMs + rescanMinutes * 60_000;
       const nextAt = new Date(nextMs).toISOString();
-      const reason = result.reason || (result.same ? 'The queue did not change.' : 'Nothing is left to repair.');
+      const reason = noProgress
+        ? 'The last round changed nothing'
+        : result.reason || (result.same ? 'The queue did not change.' : 'Nothing is left to repair.');
       ctx.ledger.write('night.waiting', {
         reason,
         next: nextAt,
@@ -304,13 +153,9 @@ export async function night(ctx: Context, options: NightOptions): Promise<NightR
         rescanMinutes,
       });
       const wakeMs = Math.min(nextMs, cutoffMs);
-      const waitMs = wakeMs - now().getTime();
-      if (waitMs > 0) {
-        const ok = await sleepWithAlive(ctx, options, tracker, waitMs);
-        if (!ok) {
-          stopped = 'signal';
-          break;
-        }
+      if ((await waitFor(ctx, options, tracker, wakeMs - now().getTime())) === 'signal') {
+        stopped = 'signal';
+        break;
       }
     }
     const sums = totals(ctx);
@@ -343,4 +188,3 @@ export async function night(ctx: Context, options: NightOptions): Promise<NightR
     await release();
   }
 }
-

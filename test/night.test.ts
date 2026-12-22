@@ -148,6 +148,42 @@ describe('night', () => {
     expect(kinds(h).filter((kind) => kind === 'round.looked').length).toBeGreaterThanOrEqual(2);
   }, 60_000);
 
+  it('waits when a round changes nothing and gives up after three interruptions', async () => {
+    const h = await freshHarness({
+      mend: async () => ({
+        outcome: 'failed',
+        retryable: true,
+        answer: 'the network was down',
+        usd: 0,
+        seconds: 0,
+        model: 'stub',
+        exit: 1,
+        tools: { calls: 0, successes: 0, errors: 0, denials: 0 },
+      }),
+    });
+    track(async () => h.close());
+    const start = new Date('2026-01-01T22:00:00Z');
+    const clock = fakeClock(start);
+
+    const result = await night(h.ctx, {
+      until: new Date(start.getTime() + 45 * 60_000),
+      rescanMinutes: 10,
+      now: clock.now,
+      sleep: clock.sleep,
+    });
+
+    expect(result.stopped).toBe('time');
+    expect(result.rounds).toBeLessThanOrEqual(5);
+    const entries = h.ctx.ledger.entries();
+    expect(
+      entries.some((entry) => entry.kind === 'night.waiting' && entry.reason === 'The last round changed nothing'),
+    ).toBe(true);
+    expect(entries.filter((entry) => entry.kind === 'repair.interrupted')).toHaveLength(3);
+    expect(entries.find((entry) => entry.kind === 'repair.gave-up')).toMatchObject({ id: '1+2', attempts: 3 });
+    const done = entries.filter((entry) => entry.kind === 'night.done').at(-1);
+    expect(done?.left).toBe(0);
+  }, 60_000);
+
   it('adds up spend across a restart', async () => {
     const h = await freshHarness();
     track(async () => h.close());

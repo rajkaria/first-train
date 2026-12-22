@@ -1,4 +1,4 @@
-import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -8,6 +8,7 @@ import type { GitHub } from '../src/github/client.js';
 import { createFakeGitHub, type FakeGitHub } from '../src/github/fake.js';
 import type { Repo } from '../src/git/repo.js';
 import { openLedger } from '../src/ledger/ledger.js';
+import { gateKey, openMemory } from '../src/crew/memory.js';
 import { repairPair } from '../src/repair/repair-pair.js';
 import type { MendInput, MendResult } from '../src/repair/mender.js';
 import type { GateDeps } from '../src/sonar/gate.js';
@@ -693,11 +694,51 @@ describe('repairPair', () => {
     expect(mender.inputs[0]?.prompt).toContain('test "both together" fails');
   });
 
+  it('goes to a person as same-fix when two sides add nearly the same list entry', async () => {
+    const t = await makeMirrorRepo();
+    cleanups.push(t.cleanup);
+    await t.write('CHANGELOG.md', '# Changelog\n- base\n');
+    const baseSha = await t.commitAll('base');
+    await t.branch('a');
+    await t.branch('b');
+    await t.checkout('a');
+    await t.write('CHANGELOG.md', '# Changelog\n- base\n- [AllSwap](https://example.test/same) added\n');
+    const aSha = await t.commitAll('a');
+    await t.checkout('b');
+    await t.write('CHANGELOG.md', '# Changelog\n- base\n- [AllSwap](https://example.test/same) updated\n');
+    const bSha = await t.commitAll('b');
+    const clash: ClashRepo = {
+      t,
+      baseSha,
+      a: { number: 1758, title: 'Add AllSwap', sha: aSha },
+      b: { number: 1781, title: 'Also add AllSwap', sha: bSha },
+    };
+    const mender = makeMender(() => ({ outcome: 'edited', write: goodWrite }));
+    const { ctx } = await buildContext(clash, { mend: mender });
+
+    const result = await repairPair(ctx, {
+      baseSha: clash.baseSha,
+      baseChecks: passedBaseChecks(clash.baseSha),
+      a: clash.a,
+      b: clash.b,
+    });
+
+    expect(result.outcome).toBe('needs-person');
+    expect(result.kind).toBe('same-fix');
+    expect(result.reason).toContain('both add nearly the same entry: ');
+    expect(mender.calls()).toBe(0);
+  });
+
   it('blames a pull request when the gate failure is outside the repaired files', async () => {
     const clash = await contentClash();
     const mender = makeMender(() => ({ outcome: 'edited', write: goodWrite }));
+    const root = await tempDir();
+    const runDir = join(root, 'run');
+    await mkdir(runDir, { recursive: true });
     const { ctx } = await buildContext(clash, {
       mend: mender,
+      runDir,
+      ledgerFile: join(runDir, 'ledger.jsonl'),
       makeGateFetch: (pushed) => failedGateFetch(pushed, [{ path: 'test/a.test.ts', value: 49.5 }]),
     });
     const result = await repairPair(ctx, {
@@ -715,6 +756,10 @@ describe('repairPair', () => {
     expect(mender.calls()).toBe(1);
     const blamed = ctx.ledger.entries().find((entry) => entry.kind === 'gate.blamed');
     expect(blamed).toMatchObject({ id: '1704+1756', pullRequest: clash.a.number });
+    const memory = openMemory(join(runDir, '..', 'memory.jsonl'));
+    const verdict = memory.get(gateKey(clash.a.sha));
+    expect(verdict?.kind).toBe('gate');
+    expect(String(verdict?.facts.reason)).toContain('does not pass the quality gate by itself');
   });
 
   it('stops when the second attempt makes the same tree and keeps the gate detail', async () => {

@@ -1,5 +1,5 @@
 import type { Facts } from './facts.js';
-import { escapeMd, formatSeconds, formatUsd, passedChecks, plural } from './format.js';
+import { escapeMd, formatSeconds, formatUsd, gapWords, passedChecks, plural } from './format.js';
 
 export interface MarkdownWords {
   headline: string;
@@ -50,12 +50,13 @@ function clashSection(facts: Facts): string[] {
   if (facts.clashes.length === 0) out.push('- No pull requests clashed.');
   for (const clash of facts.clashes) {
     const files = clash.files.length > 0 ? ` in ${escapeMd(clash.files.join(', '))}` : '';
-    out.push(`- ${escapeMd(clash.a)} and ${escapeMd(clash.b)} clashed${files}`);
+    const soft = clash.soft === true ? ' Code can join these.' : '';
+    out.push(`- ${escapeMd(clash.a)} and ${escapeMd(clash.b)} clashed${files}.${soft}`);
   }
   out.push('', 'After:');
   if (facts.clashes.length === 0) out.push('- No pull requests clashed.');
   for (const clash of facts.clashes) {
-    const state = clash.repaired ? 'repaired' : 'still clashes';
+    const state = clash.soft === true ? 'code can join these' : clash.repaired ? 'repaired' : 'still clashes';
     out.push(`- ${escapeMd(clash.a)} and ${escapeMd(clash.b)}: ${state}`);
   }
   out.push('');
@@ -143,6 +144,9 @@ function numbersSection(facts: Facts): string[] {
   out.push(`- Pull requests opened: ${facts.pullsOpened}. Pull requests closed: ${facts.pullsClosed}.`);
   out.push(`- Rounds: ${facts.rounds.total}. Rounds with nothing new: ${facts.rounds.nothingNew}.`);
   out.push(`- Restarts: ${facts.restarts}. Hours running: ${facts.hoursRunning}.`);
+  if (facts.gaps.length > 0) {
+    out.push(`${gapWords(facts)}`);
+  }
   if (facts.longestSilence !== null) {
     out.push(`- Longest silence: ${formatSeconds(facts.longestSilence.seconds)}.`);
   }
@@ -163,6 +167,7 @@ function whereSection(facts: Facts): string[] {
   line('started and ended', [facts.started?.seq, facts.ended?.seq]);
   line('restarts', [facts.restartsSeq]);
   line('longest silence', [facts.longestSilence?.fromSeq, facts.longestSilence?.toSeq]);
+  line('clock gaps', facts.gaps.map((gap) => gap.seq));
   line('rounds', facts.rounds.seqs);
   line('queue and clashes', [facts.queue.seq]);
   line('train', [facts.train?.seq]);

@@ -248,6 +248,66 @@ describe('morning report', () => {
     }
   });
 
+  it('states clock gaps, soft clashes and the gate reason for a left out car', () => {
+    const entries = [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', {
+        repo: 'owner/repo',
+        baseSha: 'base',
+        open: 3,
+        read: 3,
+        ready: [
+          { number: 1, title: 'List one' },
+          { number: 2, title: 'List two' },
+          { number: 3, title: 'Gate car' },
+        ],
+        notReady: [],
+        clashes: [{ a: 1, b: 2, files: ['CHANGELOG.md'], soft: true }],
+      }),
+      entry(3, '2024-01-01T22:02:00.000Z', 'night.gap', {
+        from: '2024-01-01T22:01:00.000Z',
+        to: '2024-01-01T22:11:00.000Z',
+        seconds: 600,
+      }),
+      entry(4, '2024-01-01T22:03:00.000Z', 'round.done', {
+        outcome: 'not-ready',
+        branch: '',
+        sha: '',
+        pull: 0,
+        ids: [],
+        dropped: [
+          {
+            id: '3',
+            why: {
+              kind: 'gate',
+              issues: ['file.ts DUPLICATION: 49.5 new duplicated lines'],
+              reason: 'The quality gate failed: 49.5% of the new lines are copies, the limit is 3%.',
+            },
+          },
+        ],
+        repaired: [],
+        needsPerson: [],
+        left: 0,
+      }),
+      entry(5, '2024-01-02T06:00:00.000Z', 'night.done', { rounds: 1 }),
+    ];
+    const facts = readFacts(entries, { queue: 'owner/repo', repo: 'owner/repo' });
+    expect(facts.hoursRunning).toBe(7.83);
+    expect(facts.gaps).toHaveLength(1);
+    expect(facts.gapSeconds).toBe(600);
+    expect(facts.clashes[0]?.soft).toBe(true);
+    expect(facts.leftOut[0]?.reason).toContain('49.5% of the new lines are copies, the limit is 3%');
+    const words = { headline: 'The morning report', text: 'Work went on.' };
+    const md = renderMarkdown(facts, words);
+    const html = renderHtml(facts, words);
+    expect(md).toContain('code can join these');
+    expect(md).toContain('Clock gaps: 1 gap, 600 seconds');
+    expect(md).toContain('computer slept');
+    expect(md).toContain('49.5% of the new lines are copies, the limit is 3%');
+    expect(html).toContain('code can join these');
+    expect(html).toContain('computer slept');
+  });
+
   it('keeps hostile titles harmless in both outputs', () => {
     const facts = readFacts(fullLedger(), { queue: 'owner/repo', repo: 'owner/repo' });
     const words = { headline: 'Report', text: 'Text.' };

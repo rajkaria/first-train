@@ -20,6 +20,7 @@ function compareCars(a: PullRequest, b: PullRequest): number {
 export function isClashFree(numbers: readonly number[], clashes: readonly Clash[]): boolean {
   const set = new Set(numbers);
   for (const clash of clashes) {
+    if (clash.soft === true) continue;
     if (set.has(clash.a) && set.has(clash.b)) return false;
   }
   return true;
@@ -151,6 +152,7 @@ export function selectTrain(
   const adjacency = new Map<number, Set<number>>();
   for (const car of ordered) adjacency.set(car.number, new Set());
   for (const clash of clashes) {
+    if (clash.soft === true) continue;
     const a = adjacency.get(clash.a);
     const b = adjacency.get(clash.b);
     if (!a || !b || clash.a === clash.b) continue;

@@ -10,6 +10,7 @@ This is the contract between the modules. Code that disagrees with it is wrong, 
 | car | One pull request on the train, or one repaired pair that travels as a unit |
 | train | One branch: the base branch plus one merge commit per car |
 | clash | Two cars that each merge into the base, but not both |
+| soft clash | A clash only in list files that code can join when coupling |
 | base | The branch trains are built on, normally `main` |
 | pair branch | The base plus two clashing pull requests plus the repair |
 
@@ -75,7 +76,10 @@ export interface PullRequest {
   url: string;
 }
 
-export interface Clash { a: number; b: number; files: string[] }   // a < b
+export interface Clash { a: number; b: number; files: string[]; soft?: boolean }   // a < b
+// soft is true when every clashing file is a list file that mergeLists can join.
+// Soft clashes do not stop cars boarding and are not repair candidates.
+// ScanResult.train uses only hard clashes.
 
 export interface ScanResult {
   repo: string;
@@ -100,6 +104,7 @@ export interface ScanResult {
 - Pull request heads are fetched by `refs/pull/<n>/head` into `refs/first-train/pr/<n>`. After the fetch the sha is compared with the one GitHub reported.
 - A test merge is `git merge-tree --write-tree`. Exit 0 is clean, 1 is a clash, anything else is an error and is thrown, never treated as clean or as a clash.
 - To test a pair: merge A into the base, write that as an unreferenced commit, then test-merge B into it.
+- When a car clashes with the train so far only in files where `canMergeLists` and `mergeLists` say yes, `couple` writes the joined text into the merge commit itself. It checks that no marker is left and that every line both sides added is there, and puts `Both lists kept: <files>` in the merge commit message. `Coupled.joined` lists `{ car, files }`. The train body has a `### Lists joined by code` section and the ledger gets a `train.joined` line.
 
 ## Ledger
 
@@ -143,6 +148,7 @@ SonarQube Cloud analyses pull requests to the main branch by itself. The gate is
 3. Code compares the folder with the export. The Inspector then accepts or refuses. Its rules are in `src/repair/inspect.ts`, and an agent cannot change its answer.
 4. The result becomes one merge commit with both authors' commits as parents. It is pushed as a pair branch, checked, and put through the gate.
 5. Two attempts. Then the pair goes to a person, with the evidence.
+6. A list conflict where two sides add nearly the same entry (same first link target, same first bracket text, or at least 85% shared words after removing links, punctuation and pull request numbers) is refused with a reason starting `both add nearly the same entry: `. Such a pair goes to a person as `same-fix` without a model call.
 
 ## Night
 
@@ -150,9 +156,9 @@ A night is a loop of rounds that runs without a person. One round is an Omega wo
 
 1. `look` syncs the fork when configured, fetches the base and the ready pull request heads, tests every pair and keeps the fetched commits readable under `refs/first-train/hold/`. It writes `round.looked` with the counts. If the base and every head are the same as the last round and nothing is left, it writes `round.same` and the round ends.
 2. `base` reads the checks on the plain base. If they did not finish the round ends as waiting.
-3. `plan` builds the cars from ready pull requests, remembered repaired pairs and the memory verdicts, tests clashes, ranks the pairs to repair, and lets the Dispatcher propose an order that code checks.
-4. `mend` repairs up to `maxRepairsPerRound` pairs, two at a time, while the budget lasts. It asks the Detective about every pair that is not only lists. A same-fix or opposite clash goes to a person, and same-fix runs the cross test. Every final result is saved in memory under the pair key. A retryable failure is not saved.
+3. `plan` builds the cars from ready pull requests, remembered repaired pairs and the memory verdicts, tests clashes, ranks the pairs to repair, and lets the Dispatcher propose an order that code checks. A car with a `gate:<sha>` verdict is left out, with its gate reason in the report. Hidden-pair verdicts and hidden pairs sent to a person are clashes; a remembered crowd can never board all together. Repairs chosen for one round do not share a pull request.
+4. `mend` repairs up to `maxRepairsPerRound` pairs, two at a time, while the budget lasts. It asks the Detective about every pair that is not only lists. A same-fix or opposite clash goes to a person, and same-fix runs the cross test; a failing cross test writes `cross.failed` with its message. Every final result is saved in memory under the pair key. A retryable failure is not saved; after three interruptions in one run the pair gets a `repair.gave-up` line and is left for the next night.
 5. `board` chooses the train again with the repaired pairs and runs `board`.
 6. `note` writes `round.done`, loads the morning report when it is there, and records how many pairs have no verdict yet.
 
-Each step returns plain JSON for the next one and the runner saves the newest checkpoint to `checkpoint.json` by writing a temporary file, syncing it and renaming it. A broken, finished or older-version checkpoint is ignored. The night keeps its lock in `lock`, writes `night.start`, `night.waiting`, `night.alive`, `night.budget`, `round.failed`, `night.stopped` when a signal comes, and `night.done` at the end. Spend is summed from the ledger, so a restart adds it up again. Rounds wait for the rescan time when nothing is left, retry a failed round with a growing wait, and never start a round or a repair within 15 minutes of the end time. `first-train night` runs the loop and `first-train ride` runs one round.
+Each step returns plain JSON for the next one and the runner saves the newest checkpoint to `checkpoint.json` by writing a temporary file, syncing it and renaming it. A broken, finished or older-version checkpoint is ignored. The night keeps its lock in `lock`, writes `night.start`, `night.waiting`, `night.alive`, `night.gap` when the alive timer runs over three minutes late, `night.budget`, `round.failed`, `night.stopped` when a signal comes, and `night.done` at the end. Spend is summed from the ledger, so a restart adds it up again. The report states clock gaps in plain words and takes them off the hours it claims to have run. Rounds wait for the rescan time when nothing is left, go straight on only after progress (a new verdict, a new car dropped or a new train proved) and otherwise wait with the reason `The last round changed nothing`. A failed round is retried with a growing wait, and no round or repair starts within 15 minutes of the end time. `first-train night` runs the loop and `first-train ride` runs one round.

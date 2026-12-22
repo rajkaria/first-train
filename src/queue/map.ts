@@ -1,6 +1,8 @@
 import { pool } from '../util/pool.js';
 import { commitMerge, testMerge, testMerges } from '../git/merge.js';
 import type { Repo } from '../git/repo.js';
+import { readBlob } from '../repair/clash.js';
+import { canMergeLists, mergeLists } from '../repair/listmerge.js';
 import type { Clash } from '../types.js';
 
 export interface MapInput {
@@ -19,6 +21,17 @@ export interface ClashMap {
 }
 
 const FIXED_DATE = '2000-01-01T00:00:00Z';
+
+async function isSoftClash(repo: Repo, tree: string, files: readonly string[]): Promise<boolean> {
+  if (files.length === 0 || !files.every(canMergeLists)) return false;
+  for (const path of files) {
+    const text = await readBlob(repo, tree, path);
+    if (text === null) return false;
+    const merged = mergeLists(text);
+    if (!merged.ok) return false;
+  }
+  return true;
+}
 
 export async function mapClashes(input: MapInput): Promise<ClashMap> {
   const { repo, baseSha } = input;
@@ -68,7 +81,8 @@ export async function mapClashes(input: MapInput): Promise<ClashMap> {
       const pair = chunk[i]!;
       const result = results[i]!;
       if (!result.clean) {
-        clashes.push({ a: pair.a, b: pair.b, files: result.files });
+        const soft = await isSoftClash(repo, result.tree, result.files);
+        clashes.push(soft ? { a: pair.a, b: pair.b, files: result.files, soft: true } : { a: pair.a, b: pair.b, files: result.files });
       }
     }
     done += chunk.length;

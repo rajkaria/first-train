@@ -19,6 +19,8 @@ export function scanText(result: ScanResult, options?: ScanTextOptions): string 
 
   lines.push(bold(`${result.ready.length} pull requests in ${result.repo} look ready to merge.`));
 
+  const hard = result.clashes.filter((clash) => clash.soft !== true);
+  const soft = result.clashes.filter((clash) => clash.soft === true);
   const clashMap = new Map<number, { count: number; with: number[] }>();
   function addClash(from: number, to: number): void {
     const entry = clashMap.get(from) ?? { count: 0, with: [] };
@@ -26,13 +28,13 @@ export function scanText(result: ScanResult, options?: ScanTextOptions): string 
     entry.with.push(to);
     clashMap.set(from, entry);
   }
-  for (const clash of result.clashes) {
+  for (const clash of hard) {
     addClash(clash.a, clash.b);
     addClash(clash.b, clash.a);
   }
 
   if (clashMap.size === 0) {
-    lines.push('None of them clash.');
+    if (soft.length === 0) lines.push('None of them clash.');
   } else {
     lines.push(`${clashMap.size} of them clash with at least one other.`);
     const entries = [...clashMap.entries()].sort(
@@ -45,6 +47,18 @@ export function scanText(result: ScanResult, options?: ScanTextOptions): string 
     }
     if (entries.length > 15) {
       lines.push(`${entries.length - 15} more clash too. Use --json to see all of them.`);
+    }
+  }
+
+  if (soft.length > 0) {
+    const hardWord = hard.length === 1 ? 'is hard' : 'are hard';
+    lines.push(`Of ${result.clashes.length} clashes, ${hard.length} ${hardWord} and ${soft.length} code can join these.`);
+    for (const clash of soft.slice(0, 15)) {
+      const files = clash.files.length > 0 ? ` in ${clash.files.join(', ')}` : '';
+      lines.push(`#${clash.a} and #${clash.b}: code can join these${files}`);
+    }
+    if (soft.length > 15) {
+      lines.push(`${soft.length - 15} more can be joined by code. Use --json to see all of them.`);
     }
   }
 

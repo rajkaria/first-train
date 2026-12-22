@@ -6,6 +6,7 @@ import { publishBranch } from '../train/publish.js';
 import { repairPair, type PairResult } from '../repair/repair-pair.js';
 import { investigate, type ClashKind } from './detective.js';
 import { pairKey } from './memory.js';
+import { runEntries } from './decisions.js';
 import type { AskDeps, RunModel } from './ask.js';
 import { ensureBudgetLogged, overBudget } from './budget.js';
 import { memoryOf, howSummary, type MendEntry, type MendState, type NeedsPerson, type PairCandidate, type RepairedDetail, type RoundCar, type RoundState } from './round-model.js';
@@ -142,8 +143,12 @@ async function detectiveNoRepair(
         run: await crossRun(ctx, state.baseChecks),
       });
       cross = crossSentence(results);
-    } catch {
+    } catch (error) {
       cross = '';
+      ctx.ledger.write('cross.failed', {
+        id: pair.id,
+        message: error instanceof Error ? error.message : String(error),
+      });
     }
   }
   const reason = kind === 'same-fix' ? `Both make the same fix: ${why}` : `They make opposite changes: ${why}`;
@@ -187,8 +192,18 @@ function storeVerdict(ctx: Context, entry: MendEntry, pair: PairCandidate): void
       usd: entry.usd,
       files: entry.files,
       crossTest: entry.crossSentence,
+      hidden: pair.hidden,
     },
   });
+}
+
+function interruptionCount(ctx: Context, id: string): number {
+  return runEntries(ctx).filter((entry) => entry.kind === 'repair.interrupted' && entry.id === id).length;
+}
+
+function logGaveUp(ctx: Context, id: string): void {
+  if (runEntries(ctx).some((entry) => entry.kind === 'repair.gave-up' && entry.id === id)) return;
+  ctx.ledger.write('repair.gave-up', { id, attempts: interruptionCount(ctx, id) });
 }
 
 async function repairOne(
@@ -198,6 +213,10 @@ async function repairOne(
   pair: PairCandidate,
 ): Promise<WorkOutcome | null> {
   if (options.signal?.aborted === true) return null;
+  if (interruptionCount(ctx, pair.id) >= 3) {
+    logGaveUp(ctx, pair.id);
+    return null;
+  }
   const now = options.now ?? (() => new Date());
   if (overBudget(ctx)) {
     ensureBudgetLogged(ctx);
@@ -235,9 +254,10 @@ async function repairOne(
     b: { number: pair.b, title: pair.bTitle, sha: pair.bSha },
     ...(pair.failures.length > 0 ? { failures: pair.failures } : {}),
   });
-  const entry = baseEntry(pair, result, kind || 'unclear');
+  const resultKind = result.kind ?? (kind || 'unclear');
+  const entry = baseEntry(pair, result, resultKind);
   if (result.outcome === 'repaired' && result.car !== null) {
-    entry.kind = kind || 'lists';
+    entry.kind = result.kind ?? (kind || 'lists');
     storeVerdict(ctx, entry, pair);
     const detail: RepairedDetail = {
       id: pair.id,
@@ -248,10 +268,13 @@ async function repairOne(
     };
     return { entry, detail, needsPerson: null };
   }
+  if (result.outcome === 'failed' && result.retryable && interruptionCount(ctx, pair.id) >= 3) {
+    logGaveUp(ctx, pair.id);
+  }
   storeVerdict(ctx, entry, pair);
   if (result.outcome === 'needs-person') {
     entry.needsPerson = true;
-    const person = needsPersonEntry(pair, kind || 'unclear', result.reason, '');
+    const person = needsPersonEntry(pair, resultKind, result.reason, '');
     return { entry, detail: null, needsPerson: person };
   }
   return { entry, detail: null, needsPerson: null };

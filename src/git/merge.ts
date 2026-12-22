@@ -7,7 +7,7 @@ export interface MergeResult {
   files: string[];
 }
 
-const MERGE_TREE_ARGS = ['merge-tree', '--write-tree', '--name-only', '-z', '--no-messages'];
+const MERGE_TREE_ARGS = ['-c', 'merge.conflictStyle=diff3', 'merge-tree', '--write-tree', '--name-only', '-z', '--no-messages'];
 const SHA_PATTERN = /^[0-9a-f]{40}$/;
 
 const IDENT = {

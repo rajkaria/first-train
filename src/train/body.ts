@@ -51,6 +51,7 @@ const FOOTER = 'First Train never merges. A person does.';
 export function trainBody(input: {
   cars: Car[];
   bumped: Coupled['bumped'];
+  joined?: Coupled['joined'];
   baseSha: string;
   repairs: RepairSummary[];
   needsPerson: { id: string; reason: string }[];
@@ -80,6 +81,16 @@ export function trainBody(input: {
     for (const repair of input.repairs) {
       lines.push(`- ${cleanId(repair.id)}: ${cleanText(repair.summary, 200)}`);
       lines.push(`  Files: ${fileList(repair.files)}`);
+    }
+    lines.push('');
+  }
+
+  const joined = input.joined ?? [];
+  if (joined.length > 0) {
+    lines.push('### Lists joined by code');
+    lines.push('');
+    for (const item of joined) {
+      lines.push(`- ${cleanId(item.car)}: ${fileList(item.files)}`);
     }
     lines.push('');
   }

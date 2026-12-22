@@ -42,6 +42,12 @@ export function formatSeconds(seconds: number): string {
   return `${String(seconds)} seconds`;
 }
 
+export function gapWords(facts: Facts): string {
+  const count = facts.gaps.length;
+  const gaps = plural(count, 'gap', 'gaps');
+  return `Clock gaps: ${count} ${gaps}, ${facts.gapSeconds} seconds in all. The computer slept through them, and the hours running leave them out.`;
+}
+
 export function defaultWords(facts: Facts): ReportWords {
   if (facts.empty) {
     return {

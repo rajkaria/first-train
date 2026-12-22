@@ -141,6 +141,33 @@ describe('couple', () => {
     expect(stdout).toContain('repair the clash');
   });
 
+  it('joins list files in the merge commit and keeps every added line', async () => {
+    const t = await repo();
+    await t.write('CHANGELOG.md', '# Changelog\n- base\n');
+    const baseSha = await t.commitAll('base');
+    const one = await commitOnBranch(t, baseSha, 'one', { 'CHANGELOG.md': '# Changelog\n- base\n- Added one\n' }, null, 'one');
+    const two = await commitOnBranch(t, baseSha, 'two', { 'CHANGELOG.md': '# Changelog\n- base\n- Added two\n' }, null, 'two');
+    const three = await commitOnBranch(t, baseSha, 'three', { 'CHANGELOG.md': '# Changelog\n- base\n- Added three\n' }, null, 'three');
+    const threeCars = [car(1, 'One', one), car(2, 'Two', two), car(3, 'Three', three)];
+
+    const result = await couple(t.repo, { baseSha, cars: threeCars });
+
+    expect(result.boarded.map((item) => item.id)).toEqual(['1', '2', '3']);
+    expect(result.bumped).toEqual([]);
+    expect(result.joined).toEqual([
+      { car: '2', files: ['CHANGELOG.md'] },
+      { car: '3', files: ['CHANGELOG.md'] },
+    ]);
+    const text = (await t.repo.git(['show', `${result.sha}:CHANGELOG.md`])).stdout;
+    expect(text).toContain('- Added one');
+    expect(text).toContain('- Added two');
+    expect(text).toContain('- Added three');
+    expect(text).not.toContain('<<<<<<<');
+    expect(text).not.toContain('>>>>>>>');
+    const message = (await t.repo.git(['log', '--format=%B', '-n', '1', result.sha])).stdout;
+    expect(message).toContain('Both lists kept: CHANGELOG.md');
+  });
+
   it('counts an already contained car as boarded without a new commit', async () => {
     const t = await repo();
     await t.write('base.txt', 'base\n');

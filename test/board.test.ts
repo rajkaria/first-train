@@ -12,7 +12,7 @@ import type { GateDeps } from '../src/sonar/gate.js';
 import { board, lastReady, type BoardInput } from '../src/train/board.js';
 import type { Car } from '../src/train/couple.js';
 import type { CommitChecks } from '../src/train/checks.js';
-import { openMemory } from '../src/crew/memory.js';
+import { crowdKey, gateKey, openMemory } from '../src/crew/memory.js';
 import { commitOnBranch, mirrorSetup, type TestRepo } from './helpers/repo.js';
 
 const { repo, tempDir, track } = mirrorSetup();
@@ -428,7 +428,49 @@ describe('board', () => {
     expect(result.dropped[0]?.why.kind).toBe('gate');
     if (result.dropped[0]?.why.kind === 'gate') {
       expect(result.dropped[0].why.issues.join('\n')).toContain('src/bad.ts:1 MAJOR: Fix the bug');
+      expect(result.dropped[0].why.reason).toContain('The quality gate failed');
     }
+    const memory = openMemory(h.memoryFile);
+    const verdict = memory.get(gateKey(bad));
+    expect(verdict?.kind).toBe('gate');
+    expect(String(verdict?.facts.reason)).toContain('The quality gate failed');
+    expect(verdict?.facts.issues).toEqual(expect.arrayContaining([expect.stringContaining('Fix the bug')]));
+
+    const second = await board(h.ctx, boardInput(base, passedChecks(base), [car('1', bad), car('2', good)]));
+    expect(second.outcome).toBe('ready');
+    expect(second.cars.map((item) => item.id)).toEqual(['2']);
+    expect(second.dropped[0]?.car.id).toBe('1');
+    expect(second.dropped[0]?.why.kind).toBe('gate');
+    if (second.dropped[0]?.why.kind === 'gate') {
+      expect(second.dropped[0].why.reason).toContain('The quality gate failed');
+    }
+  });
+
+  it('remembers a crowd so the same cars do not board and fail again', async () => {
+    const { t, base } = await baseRepo();
+    const one = await commitOnBranch(t, base, 'one', { 'one.txt': 'one\n' }, null, 'one');
+    const two = await commitOnBranch(t, base, 'two', { 'two.txt': 'two\n' }, null, 'two');
+    const three = await commitOnBranch(t, base, 'three', { 'three.txt': 'three\n' }, null, 'three');
+    const h = await makeHarness(t, {
+      failures: async (sha) => {
+        const files = [
+          await fileAt(t, sha, 'one.txt'),
+          await fileAt(t, sha, 'two.txt'),
+          await fileAt(t, sha, 'three.txt'),
+        ];
+        return files.every((text) => text !== null) ? ['all three together fail'] : [];
+      },
+    });
+
+    const result = await board(h.ctx, boardInput(base, passedChecks(base), [car('1', one), car('2', two), car('3', three)]));
+
+    expect(result.outcome).toBe('ready');
+    expect(result.dropped).toHaveLength(1);
+    expect(result.dropped[0]?.why.kind).toBe('crowd');
+    const memory = openMemory(h.memoryFile);
+    const verdict = memory.get(crowdKey([one, two, three]));
+    expect(verdict?.kind).toBe('crowd');
+    expect(verdict?.facts.cars).toEqual(expect.arrayContaining(['1', '2', '3']));
   });
 
   it('returns not-ready when the gate is pending', async () => {

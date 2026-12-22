@@ -1,5 +1,5 @@
 import type { Facts } from './facts.js';
-import { escapeHtml, formatSeconds, formatUsd, passedChecks, plural, safeHref } from './format.js';
+import { escapeHtml, formatSeconds, formatUsd, gapWords, passedChecks, plural, safeHref } from './format.js';
 import { clashList, clashSvg } from './svg.js';
 
 export interface HtmlWords {
@@ -181,6 +181,7 @@ function numbersSection(facts: Facts): string {
   items.push(`Pull requests opened: <span class="num">${facts.pullsOpened}</span>. Pull requests closed: <span class="num">${facts.pullsClosed}</span>.`);
   items.push(`Rounds: <span class="num">${facts.rounds.total}</span>. Rounds with nothing new: <span class="num">${facts.rounds.nothingNew}</span>.`);
   items.push(`Restarts: <span class="num">${facts.restarts}</span>. Hours running: <span class="num">${facts.hoursRunning}</span>.`);
+  if (facts.gaps.length > 0) items.push(h(gapWords(facts)));
   if (facts.longestSilence !== null) items.push(`Longest silence: <span class="num">${formatSeconds(facts.longestSilence.seconds)}</span>.`);
   items.push(`Model spend: <span class="num">${formatUsd(facts.spend.total)}</span>.`);
   for (const role of facts.spend.byRole) {
@@ -198,6 +199,7 @@ function whereSection(facts: Facts): string {
   add('started and ended', [facts.started?.seq, facts.ended?.seq]);
   add('restarts', [facts.restartsSeq]);
   add('longest silence', [facts.longestSilence?.fromSeq, facts.longestSilence?.toSeq]);
+  add('clock gaps', facts.gaps.map((gap) => gap.seq));
   add('rounds', facts.rounds.seqs);
   add('queue and clashes', [facts.queue.seq]);
   add('train', [facts.train?.seq]);

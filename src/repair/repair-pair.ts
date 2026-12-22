@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gateKey, openMemory } from '../crew/memory.js';
 import type { Context } from '../context.js';
 import { commitMerge } from '../git/merge.js';
 import { effect } from '../ledger/effects.js';
@@ -39,6 +40,7 @@ export interface PairResult {
   attempts: AttemptFacts[];
   usd: number;
   gateBlame?: number;
+  kind?: string;
 }
 
 const MEND_TIMEOUT_MS = 30 * 60 * 1000;
@@ -300,23 +302,33 @@ function protectedClash(
   return null;
 }
 
-async function mergeListFiles(
-  ctx: Context,
-  clash: ClashCase,
-): Promise<{ listMerged: Map<string, string>; remaining: ClashFile[] }> {
+interface ListMergeFiles {
+  listMerged: Map<string, string>;
+  remaining: ClashFile[];
+  sameFix: string;
+}
+
+async function mergeListFiles(ctx: Context, clash: ClashCase): Promise<ListMergeFiles> {
   const listMerged = new Map<string, string>();
   const remaining: ClashFile[] = [];
+  let sameFix = '';
   for (const file of clash.clashing) {
-    if (canMergeLists(file.path)) {
-      const text = await readBlob(ctx.git, clash.tree, file.path);
-      const merged = text === null ? null : mergeLists(text);
-      if (merged !== null) listMerged.set(file.path, merged);
-      else remaining.push(file);
+    if (!canMergeLists(file.path)) {
+      remaining.push(file);
+      continue;
+    }
+    const text = await readBlob(ctx.git, clash.tree, file.path);
+    const merged = text === null ? { ok: false as const, reason: '' } : mergeLists(text);
+    if (merged.ok) {
+      listMerged.set(file.path, merged.text);
+    } else if (merged.reason.startsWith('both add nearly the same entry:')) {
+      if (sameFix === '') sameFix = merged.reason;
+      remaining.push(file);
     } else {
       remaining.push(file);
     }
   }
-  return { listMerged, remaining };
+  return { listMerged, remaining, sameFix };
 }
 
 async function runTirionAttempts(
@@ -404,7 +416,12 @@ async function run(ctx: Context, input: RunInput): Promise<PairResult> {
   const blocked = protectedClash(id, clash, files, [], 0);
   if (blocked !== null) return blocked;
 
-  const { listMerged, remaining } = await mergeListFiles(ctx, clash);
+  const { listMerged, remaining, sameFix } = await mergeListFiles(ctx, clash);
+  if (sameFix !== '') {
+    const outcome = result(id, 'needs-person', sameFix, null, files, null, null, [], 0);
+    outcome.kind = 'same-fix';
+    return outcome;
+  }
   const hasFailures = input.failures !== undefined && input.failures.length > 0;
   const failuresOnly = clash.clashing.length === 0 && hasFailures;
   if (remaining.length === 0 && !failuresOnly) {
@@ -699,11 +716,29 @@ function logDone(ctx: Context, outcome: PairResult): void {
   });
 }
 
+function storeGateBlame(ctx: Context, input: { a: Side; b: Side }, outcome: PairResult): void {
+  if (outcome.gateBlame === undefined) return;
+  const side = input.a.number === outcome.gateBlame ? input.a : input.b;
+  const memory = openMemory(join(ctx.runDir, '..', 'memory.jsonl'));
+  memory.put({
+    key: gateKey(side.sha),
+    run: ctx.ledger.run,
+    kind: 'gate',
+    outcome: 'dropped',
+    facts: {
+      carSha: side.sha,
+      reason: outcome.reason,
+      issues: outcome.reason === '' ? [] : [outcome.reason],
+    },
+  });
+}
+
 export async function repairPair(
   ctx: Context,
   input: { baseSha: string; baseChecks: CommitChecks; a: Side; b: Side; failures?: string[] },
 ): Promise<PairResult> {
   const outcome = await run(ctx, input);
+  storeGateBlame(ctx, input, outcome);
   logDone(ctx, outcome);
   return outcome;
 }

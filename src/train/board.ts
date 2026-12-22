@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import type { Context } from '../context.js';
 import type { Entry } from '../ledger/ledger.js';
-import { openMemory, pairKey } from '../crew/memory.js';
+import { crowdKey, gateKey, openMemory, pairKey } from '../crew/memory.js';
 import { resolveSha } from '../git/repo.js';
 import { gateBlameIssues, type GateIssue } from '../sonar/gate.js';
 import { blameCars } from './blame.js';
@@ -28,7 +28,7 @@ export type DroppedWhy =
   | { kind: 'stale'; failures: string[]; url: string }
   | { kind: 'hidden-pair'; with: string; failures: string[]; runs: Evidence[] }
   | { kind: 'crowd'; with: string[]; failures: string[] }
-  | { kind: 'gate'; issues: string[] };
+  | { kind: 'gate'; issues: string[]; reason: string };
 
 export interface Boarded {
   outcome: 'ready' | 'not-ready' | 'empty';
@@ -50,6 +50,7 @@ interface State {
   dropped: { car: Car; why: DroppedWhy }[];
   flaky: string[];
   bumped: Coupled['bumped'];
+  joined: Coupled['joined'];
   tries: number;
   lastProof: Proof | null;
 }
@@ -153,10 +154,20 @@ function knownStale(memory: Memory, baseSha: string, car: Car): DroppedWhy | nul
   return { kind: 'stale', failures, url };
 }
 
+function knownGate(memory: Memory, car: Car): DroppedWhy | null {
+  const verdict = memory.get(gateKey(car.sha));
+  if (verdict === null || verdict.kind !== 'gate') return null;
+  const issues = Array.isArray(verdict.facts.issues)
+    ? verdict.facts.issues.filter((item): item is string => typeof item === 'string')
+    : [];
+  const reason = typeof verdict.facts.reason === 'string' ? verdict.facts.reason : '';
+  return { kind: 'gate', issues, reason };
+}
+
 function preDrop(state: State, cars: Car[]): Car[] {
   const kept: Car[] = [];
   for (const car of cars) {
-    const why = knownStale(state.memory, state.baseSha, car);
+    const why = knownStale(state.memory, state.baseSha, car) ?? knownGate(state.memory, car);
     if (why === null) {
       kept.push(car);
       continue;
@@ -187,6 +198,7 @@ function bodyFor(state: State, cars: readonly Car[]): string {
   return trainBody({
     cars: [...cars],
     bumped: state.bumped,
+    joined: state.joined,
     baseSha: state.baseSha,
     repairs: state.input.repairs,
     needsPerson: state.input.needsPerson,
@@ -197,6 +209,14 @@ function bumpAll(state: State, bumped: Coupled['bumped']): void {
   for (const item of bumped) {
     state.bumped.push(item);
     recordDrop(state, item.car, { kind: 'text', files: item.files });
+  }
+}
+
+function joinAll(state: State, joined: Coupled['joined']): void {
+  for (const item of joined) {
+    if (state.joined.some((known) => known.car === item.car && known.files.join(',') === item.files.join(','))) continue;
+    state.joined.push(item);
+    state.ctx.ledger.write('train.joined', { try: state.tries, car: item.car, files: item.files });
   }
 }
 
@@ -338,6 +358,19 @@ async function handleNewFailures(
     failures: redFailures(located.runs),
   };
   recordDrop(state, last, why);
+  const shas = crowd.map((car) => car.sha).sort();
+  state.memory.put({
+    key: crowdKey(shas),
+    run: state.ctx.ledger.run,
+    kind: 'crowd',
+    outcome: 'dropped',
+    facts: {
+      baseSha: state.baseSha,
+      cars: crowd.map((car) => car.id),
+      shas,
+      failures: why.failures,
+    },
+  });
   return { kind: 'retry', cars: cars.filter((car) => car.id !== last.id) };
 }
 
@@ -356,13 +389,26 @@ async function handleGate(state: State, cars: Car[], proof: Proof): Promise<Acti
     issues,
   });
   if (blamed.car === null) return notReady(state, gateReason, cars);
-  recordDrop(state, blamed.car, { kind: 'gate', issues: blamed.issues });
+  recordDrop(state, blamed.car, { kind: 'gate', issues: blamed.issues, reason: gateReason });
+  state.memory.put({
+    key: gateKey(blamed.car.sha),
+    run: state.ctx.ledger.run,
+    kind: 'gate',
+    outcome: 'dropped',
+    facts: {
+      baseSha: state.baseSha,
+      carSha: blamed.car.sha,
+      issues: blamed.issues,
+      reason: gateReason,
+    },
+  });
   return { kind: 'retry', cars: cars.filter((car) => car.id !== blamed.car!.id) };
 }
 
 async function step(state: State, cars: Car[]): Promise<Action> {
   const coupled = await couple(state.ctx.git, { baseSha: state.baseSha, cars });
   bumpAll(state, coupled.bumped);
+  joinAll(state, coupled.joined);
   const boarded = coupled.boarded;
   if (boarded.length === 0) {
     return { kind: 'done', result: finish(state, 'empty', 'No car is left to board.', null, []) };
@@ -419,6 +465,7 @@ export async function board(
     dropped: [],
     flaky: [],
     bumped: [],
+    joined: [],
     tries: 0,
     lastProof: null,
   };

@@ -1,6 +1,6 @@
 import type { Entry } from '../ledger/ledger.js';
 import { arr, idNumbers, num, obj, str } from './facts-helpers.js';
-import type { ClashFact, ErrorFact, Facts, RefusedFact, RepairFact, RoleSpend } from './facts-types.js';
+import type { ClashFact, ErrorFact, Facts, GapFact, RefusedFact, RepairFact, RoleSpend } from './facts-types.js';
 
 export function readRefused(entries: readonly Entry[]): RefusedFact[] {
   return entries
@@ -98,6 +98,8 @@ export function readTimes(entries: readonly Entry[]): {
   started: Facts['started'];
   ended: Facts['ended'];
   hoursRunning: number;
+  gaps: GapFact[];
+  gapSeconds: number;
   restarts: number;
   restartsSeq: number | null;
   longestSilence: Facts['longestSilence'];
@@ -115,7 +117,17 @@ export function readTimes(entries: readonly Entry[]): {
   const last = entries[entries.length - 1];
   const endTime = Date.parse(ended?.at ?? last?.at ?? '');
   const startTime = Date.parse(started?.at ?? '');
-  const hours = Number.isFinite(endTime) && Number.isFinite(startTime) ? (endTime - startTime) / 3600000 : 0;
+  const wallHours = Number.isFinite(endTime) && Number.isFinite(startTime) ? (endTime - startTime) / 3600000 : 0;
+  const gaps: GapFact[] = entries
+    .filter((entry) => entry.kind === 'night.gap')
+    .map((entry) => ({
+      from: str(entry.from),
+      to: str(entry.to),
+      seconds: Math.max(0, num(entry.seconds)),
+      seq: entry.seq,
+    }));
+  const gapSeconds = gaps.reduce((sum, gap) => sum + gap.seconds, 0);
+  const hours = Math.max(0, wallHours - gapSeconds / 3600);
   const lastStart = starts[starts.length - 1];
   const statedRestarts = lastStart === undefined ? undefined : (lastStart.restarts ?? lastStart.restartCount);
   const restarts =
@@ -152,6 +164,8 @@ export function readTimes(entries: readonly Entry[]): {
     started,
     ended,
     hoursRunning: Number(hours.toFixed(2)),
+    gaps,
+    gapSeconds,
     restarts,
     restartsSeq,
     longestSilence,

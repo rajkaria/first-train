@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { mapClashes } from '../src/queue/map.js';
-import { tempSetup } from './helpers/repo.js';
+import { commitOnBranch, tempSetup } from './helpers/repo.js';
 
 const { repo } = tempSetup();
 
@@ -52,6 +52,22 @@ describe('mapClashes', () => {
     expect(result.merged.get(1)).toMatch(/^[0-9a-f]{40}$/);
     expect(progress.every((total) => total === 1)).toBe(true);
     expect(initial).not.toBe(base);
+  });
+
+  it('marks a clash that only touches joinable lists as soft', async () => {
+    const t = await repo();
+    await t.write('CHANGELOG.md', '# Changelog\n- base\n');
+    const base = await t.commitAll('base');
+    const one = await commitOnBranch(t, base, 'one', { 'CHANGELOG.md': '# Changelog\n- base\n- Added one\n' }, null, 'one');
+    const two = await commitOnBranch(t, base, 'two', { 'CHANGELOG.md': '# Changelog\n- base\n- Added two\n' }, null, 'two');
+
+    const result = await mapClashes({
+      repo: t.repo,
+      baseSha: base,
+      cars: [{ number: 1, sha: one }, { number: 2, sha: two }],
+    });
+
+    expect(result.clashes).toEqual([{ a: 1, b: 2, files: ['CHANGELOG.md'], soft: true }]);
   });
 
   it('makes the same merge commits on a second run', async () => {

@@ -60,7 +60,14 @@ function readClashEdges(look: Obj, seq: number): ClashFact[] {
     const a = carId(record.a);
     const b = carId(record.b);
     if (a === '' || b === '') continue;
-    edges.push({ a, b, files: strings(record.files), repaired: false, seq });
+    edges.push({
+      a,
+      b,
+      files: strings(record.files),
+      repaired: false,
+      ...(record.soft === true ? { soft: true } : {}),
+      seq,
+    });
   }
   return edges;
 }

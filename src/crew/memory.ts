@@ -1,16 +1,25 @@
 import { closeSync, existsSync, ftruncateSync, fsyncSync, openSync, readFileSync, writeSync } from 'node:fs';
+import { shortHash } from '../util/text.js';
 
 export interface Verdict {
   key: string;
   at: string;
   run: string;
-  kind: 'pair' | 'solo' | 'cross' | 'train';
+  kind: 'pair' | 'solo' | 'cross' | 'train' | 'gate' | 'crowd';
   outcome: string;
   facts: Record<string, unknown>;
 }
 
 export function pairKey(shaA: string, shaB: string): string {
   return shaA <= shaB ? `${shaA}:${shaB}` : `${shaB}:${shaA}`;
+}
+
+export function gateKey(sha: string): string {
+  return `gate:${sha}`;
+}
+
+export function crowdKey(shas: readonly string[]): string {
+  return `crowd:${shortHash(...[...shas].sort())}`;
 }
 
 function isVerdict(value: unknown): value is Verdict {
@@ -22,7 +31,9 @@ function isVerdict(value: unknown): value is Verdict {
     record.kind !== 'pair' &&
     record.kind !== 'solo' &&
     record.kind !== 'cross' &&
-    record.kind !== 'train'
+    record.kind !== 'train' &&
+    record.kind !== 'gate' &&
+    record.kind !== 'crowd'
   ) {
     return false;
   }

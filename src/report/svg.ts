@@ -29,7 +29,7 @@ export function clashSvg(clashes: readonly ClashFact[], after: boolean): string 
   for (const clash of clashes) {
     const from = point(clash.a, nodes, 150);
     const to = point(clash.b, nodes, 150);
-    const cls = after && clash.repaired ? 'edge repaired' : 'edge';
+    const cls = clash.soft === true ? 'edge soft' : after && clash.repaired ? 'edge repaired' : 'edge';
     lines.push(`<line class="${cls}" x1="${from.x}" y1="${from.y}" x2="${to.x}" y2="${to.y}" />`);
   }
   const dots: string[] = [];
@@ -49,11 +49,13 @@ export function clashList(clashes: readonly ClashFact[], after: boolean): string
   if (clashes.length === 0) return ['No pull requests clash on this base.'];
   const lines: string[] = [];
   for (const clash of clashes) {
+    const suffix = clash.files.length > 0 ? ` in ${clash.files.join(', ')}` : '';
     if (after) {
-      const state = clash.repaired ? 'repaired' : 'still clashes';
-      lines.push(`${clash.a} and ${clash.b}: ${state}${clash.files.length > 0 ? ` in ${clash.files.join(', ')}` : ''}`);
+      const state = clash.soft === true ? 'code can join these' : clash.repaired ? 'repaired' : 'still clashes';
+      lines.push(`${clash.a} and ${clash.b}: ${state}${suffix}`);
     } else {
-      lines.push(`${clash.a} and ${clash.b}: clashes${clash.files.length > 0 ? ` in ${clash.files.join(', ')}` : ''}`);
+      const note = clash.soft === true ? ', code can join these' : '';
+      lines.push(`${clash.a} and ${clash.b}: clashes${suffix}${note}`);
     }
   }
   return lines;

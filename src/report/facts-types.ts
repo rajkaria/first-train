@@ -3,6 +3,14 @@ export interface ClashFact {
   b: string;
   files: string[];
   repaired: boolean;
+  soft?: boolean;
+  seq: number;
+}
+
+export interface GapFact {
+  from: string;
+  to: string;
+  seconds: number;
   seq: number;
 }
 
@@ -105,6 +113,8 @@ export interface Facts {
   ended: { at: string; kind: string; seq: number } | null;
   running: boolean;
   hoursRunning: number;
+  gaps: GapFact[];
+  gapSeconds: number;
   restarts: number;
   restartsSeq: number | null;
   longestSilence: { seconds: number; fromSeq: number; toSeq: number } | null;

@@ -108,6 +108,8 @@ function whyText(why: unknown): string {
     return `It fails with ${withIds.join(', ') || 'the other cars'}${which}.`;
   }
   if (kind === 'gate') {
+    const reason = str(record.reason).replace(/^The quality gate failed:\s*/, '').replace(/\.$/, '');
+    if (reason !== '') return `It was left out: ${reason}.`;
     return issues.length > 0 ? `The quality gate stopped it: ${issues.join('; ')}.` : 'The quality gate stopped it.';
   }
   return str(record.reason) || 'It could not board the train.';

@@ -5,32 +5,73 @@ function conflict(left: string[], base: string[], right: string[]): string {
   return ['<<<<<<< A', ...left, '||||||| base', ...base, '=======', ...right, '>>>>>>> B', ''].join('\n');
 }
 
+function merged(text: string): string {
+  const result = mergeLists(text);
+  if (!result.ok) throw new Error(result.reason);
+  return result.text;
+}
+
 describe('mergeLists', () => {
   it('keeps two changelog lines from both sides', () => {
     const text = `# Changelog\n${conflict(['- Added A'], [], ['- Added B'])}`;
-    expect(mergeLists(text)).toBe(['# Changelog', '- Added A', '- Added B', ''].join('\n'));
+    expect(merged(text)).toBe(['# Changelog', '- Added A', '- Added B', ''].join('\n'));
   });
 
   it('keeps a common part both sides still contain', () => {
     const text = conflict(['# Changelog', '- Added A'], ['# Changelog'], ['# Changelog', '- Added B']);
-    expect(mergeLists(text)).toBe(['# Changelog', '- Added A', '- Added B', ''].join('\n'));
+    expect(merged(text)).toBe(['# Changelog', '- Added A', '- Added B', ''].join('\n'));
   });
 
-  it('returns null when prose changed', () => {
+  it('refuses when prose changed and gives the reason', () => {
     const text = conflict(['Hello there'], [], ['Hi there']);
-    expect(mergeLists(text)).toBeNull();
+    const result = mergeLists(text);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason).toContain('not a list');
   });
 
   it('keeps the same line from both sides only once', () => {
     const text = conflict(['- same line'], [], ['- same line']);
-    expect(mergeLists(text)).toBe(['- same line', ''].join('\n'));
+    expect(merged(text)).toBe(['- same line', ''].join('\n'));
   });
 
   it('allows indented continuation lines', () => {
     const text = conflict(['- item A', '  more about A'], [], ['- item B']);
-    expect(mergeLists(text)).toBe(
+    expect(merged(text)).toBe(
       ['- item A', '  more about A', '- item B', ''].join('\n'),
     );
+  });
+
+  it('refuses two lines with the same first link target', () => {
+    const text = conflict(
+      ['- [Tool](https://example.test/same) added'],
+      [],
+      ['- [Other](https://example.test/same) shipped'],
+    );
+    const result = mergeLists(text);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason).toContain('both add nearly the same entry: ');
+  });
+
+  it('refuses two lines with the same text in the first brackets', () => {
+    const text = conflict(
+      ['- [AllSwap Multichain Address Validator](https://example.test/one)'],
+      [],
+      ['- [AllSwap Multichain Address Validator](https://example.test/two)'],
+    );
+    const result = mergeLists(text);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason).toContain('both add nearly the same entry: ');
+  });
+
+  it('refuses two lines that share at least 85 percent of their words', () => {
+    const text = conflict(
+      ['- Add support for the new widget loader today'],
+      [],
+      ['- Add support for the new widget adapter today'],
+    );
+    const result = mergeLists(text);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason).toContain('both add nearly the same entry: ');
   });
 });
 

@@ -2,7 +2,8 @@ import type { Context } from '../context.js';
 import type { Entry } from '../ledger/ledger.js';
 import { board } from '../train/board.js';
 import type { RepairSummary } from '../train/body.js';
-import { memoryOf, type BoardState, type NeedsPerson, type RoundCar, type RoundState } from './round-model.js';
+import { crowdGroups, memoryClashes, mergeClashes } from './decisions.js';
+import { memoryOf, type BoardState, type NeedsPerson, type PlanClash, type RoundCar, type RoundState } from './round-model.js';
 import { clashCars } from './round-plan.js';
 
 function idKey(a: string, b: string): string {
@@ -66,18 +67,33 @@ function compareCars(a: RoundCar, b: RoundCar, rank: Record<string, number>): nu
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
-function chooseTrain(
+function completesCrowd(chosen: ReadonlySet<string>, id: string, crowds: readonly (readonly string[])[]): boolean {
+  return crowds.some((group) => {
+    if (!group.includes(id)) return false;
+    return group.every((member) => member === id || chosen.has(member));
+  });
+}
+
+export function chooseTrain(
   cars: readonly RoundCar[],
-  clashes: readonly { a: string; b: string }[],
+  clashes: readonly PlanClash[],
   rank: Record<string, number>,
   maxCars: number,
+  crowds: readonly (readonly string[])[] = [],
 ): RoundCar[] {
-  const keys = new Set(clashes.map((clash) => idKey(clash.a, clash.b)));
+  const keys = new Set(
+    clashes
+      .filter((clash) => clash.soft !== true)
+      .map((clash) => idKey(clash.a, clash.b)),
+  );
   const chosen: RoundCar[] = [];
+  const chosenIds = new Set<string>();
   for (const car of [...cars].sort((a, b) => compareCars(a, b, rank))) {
     if (chosen.length >= maxCars) break;
     if (chosen.some((item) => keys.has(idKey(item.id, car.id)))) continue;
+    if (completesCrowd(chosenIds, car.id, crowds)) continue;
     chosen.push(car);
+    chosenIds.add(car.id);
   }
   return chosen;
 }
@@ -134,9 +150,12 @@ export async function boardStep(ctx: Context, state: RoundState): Promise<RoundS
   if (plan === null || state.baseChecks === null) return state;
   const candidates = currentCars(state);
   const worked = await clashCars(ctx, state.baseSha, candidates);
+  const memory = memoryOf(ctx);
+  const clashes = mergeClashes(worked.clashes, memoryClashes(memory, worked.cars));
+  const crowds = crowdGroups(memory, worked.cars);
   const lookup = new Map(worked.cars.map((car) => [car.id, car]));
   const rank = preferredOrder(state, worked.cars);
-  const selected = chooseTrain(worked.cars, worked.clashes, rank, ctx.config.maxCars);
+  const selected = chooseTrain(worked.cars, clashes, rank, ctx.config.maxCars, crowds);
   const before = ctx.ledger.entries().length;
   const boarded = await board(
     ctx,

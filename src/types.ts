@@ -17,7 +17,7 @@ export interface PullRequest {
   url: string;
 }
 
-export interface Clash { a: number; b: number; files: string[] }   // a < b
+export interface Clash { a: number; b: number; files: string[]; soft?: boolean }   // a < b
 
 export interface ScanResult {
   repo: string;

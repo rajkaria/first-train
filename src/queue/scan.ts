@@ -80,7 +80,8 @@ export async function scan(options: ScanOptions): Promise<ScanResult> {
 
   const withBase = new Set(map.clashesWithBase.map((item) => item.number));
   const candidates = fetched.filter((pull) => !withBase.has(pull.number));
-  const train = selectTrain(candidates, map.clashes, options.maxCars);
+  const hard = map.clashes.filter((clash) => clash.soft !== true);
+  const train = selectTrain(candidates, hard, options.maxCars);
 
   return {
     repo,

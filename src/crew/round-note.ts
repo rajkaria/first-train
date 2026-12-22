@@ -1,12 +1,14 @@
 import type { Context } from '../context.js';
 import { pairKey } from './memory.js';
 import { ensureBudgetLogged, overBudget, spendUsd } from './budget.js';
+import { gaveUpIds, gateVerdict } from './decisions.js';
 import { memoryOf, type NeedsPerson, type RoundState } from './round-model.js';
 
 function pendingCount(ctx: Context, state: RoundState): number {
   const plan = state.plan;
   if (plan === null) return 0;
   const memory = memoryOf(ctx);
+  const gaveUp = gaveUpIds(ctx);
   const repaired = new Set<number>(plan.repairedNumbers);
   for (const detail of state.mend?.repaired ?? []) {
     for (const number of detail.car.numbers) repaired.add(number);
@@ -14,7 +16,8 @@ function pendingCount(ctx: Context, state: RoundState): number {
   const eligible = plan.singles.filter((car) => {
     if (repaired.has(car.numbers[0]!)) return false;
     const stale = memory.get(`solo:${state.baseSha}:${car.sha}`);
-    return stale === null || stale.kind !== 'solo';
+    if (stale !== null && stale.kind === 'solo') return false;
+    return gateVerdict(memory, car.sha) === null;
   });
   const byNumber = new Map<number, (typeof eligible)[number]>();
   const bySha = new Map<string, (typeof eligible)[number]>();
@@ -24,6 +27,7 @@ function pendingCount(ctx: Context, state: RoundState): number {
   }
   const pending = new Set<string>();
   for (const candidate of plan.candidates) {
+    if (gaveUp.has(candidate.id)) continue;
     if (!byNumber.has(candidate.a) || !byNumber.has(candidate.b)) continue;
     const verdict = memory.get(pairKey(candidate.aSha, candidate.bSha));
     if (verdict === null || (verdict.kind === 'pair' && verdict.outcome === 'hidden-pair')) {
@@ -39,7 +43,8 @@ function pendingCount(ctx: Context, state: RoundState): number {
     if (a === undefined || b === undefined || a.id === b.id) continue;
     const low = a.numbers[0]! <= b.numbers[0]! ? a : b;
     const high = low === a ? b : a;
-    pending.add(`${low.numbers[0]!}+${high.numbers[0]!}`);
+    const id = `${low.numbers[0]!}+${high.numbers[0]!}`;
+    if (!gaveUp.has(id)) pending.add(id);
   }
   return pending.size;
 }
@@ -65,7 +70,7 @@ function finishState(ctx: Context, state: RoundState): RoundState {
     pullUrl: waiting ? '' : board?.pullUrl ?? '',
     ids: waiting ? [] : (board?.cars ?? []).map((car) => car.id),
     cars: waiting ? [] : board?.cars ?? [],
-    dropped: waiting ? [] : board?.dropped ?? [],
+    dropped: waiting ? [] : [...(state.plan?.leftOut ?? []), ...(board?.dropped ?? [])],
     repaired: (state.mend?.repaired ?? []).map((detail) => detail.id),
     repairedDetails: state.mend?.repaired ?? [],
     needsPerson,

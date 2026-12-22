@@ -1,6 +1,7 @@
 import { commitMerge, testMerge } from '../git/merge.js';
 import { resolveSha, type Repo } from '../git/repo.js';
 import { quietForGitHub, shortHash, shorten } from '../util/text.js';
+import { joinListMerge } from './couple-lists.js';
 
 export interface Car {
   id: string;
@@ -13,11 +14,14 @@ export interface Coupled {
   sha: string;
   boarded: Car[];
   bumped: { car: Car; files: string[] }[];
+  joined: { car: string; files: string[] }[];
 }
 
-function boardMessage(car: Car): string {
+function boardMessage(car: Car, joinedFiles: readonly string[] = []): string {
   const kind = car.id.includes('+') ? 'repaired pair' : 'pull request';
-  return shorten(quietForGitHub(`Board ${kind} ${car.id}: ${car.title}`), 100);
+  const subject = shorten(quietForGitHub(`Board ${kind} ${car.id}: ${car.title}`), 100);
+  if (joinedFiles.length === 0) return subject;
+  return `${subject}\n\nBoth lists kept: ${joinedFiles.join(', ')}`;
 }
 
 async function isAncestor(repo: Repo, ancestor: string, descendant: string): Promise<boolean> {
@@ -46,6 +50,7 @@ export async function couple(
   let head = baseSha;
   const boarded: Car[] = [];
   const bumped: { car: Car; files: string[] }[] = [];
+  const joined: { car: string; files: string[] }[] = [];
 
   for (const car of input.cars) {
     const carSha = await resolveSha(repo, car.sha);
@@ -56,7 +61,20 @@ export async function couple(
 
     const merge = await testMerge(repo, head, carSha);
     if (!merge.clean) {
-      bumped.push({ car, files: merge.files });
+      const listJoin = await joinListMerge(repo, { head, carSha, merge });
+      if (listJoin === null) {
+        bumped.push({ car, files: merge.files });
+        continue;
+      }
+      head = await commitMerge(
+        repo,
+        listJoin.tree,
+        [head, carSha],
+        boardMessage(car, listJoin.files),
+        date,
+      );
+      boarded.push(car);
+      joined.push({ car: car.id, files: listJoin.files });
       continue;
     }
 
@@ -64,7 +82,7 @@ export async function couple(
     boarded.push(car);
   }
 
-  return { sha: head, boarded, bumped };
+  return { sha: head, boarded, bumped, joined };
 }
 
 export function trainBranch(baseSha: string, cars: readonly Car[]): string {

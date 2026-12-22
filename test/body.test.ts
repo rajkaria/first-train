@@ -18,6 +18,7 @@ describe('trainBody', () => {
     const body = trainBody({
       cars: [car],
       bumped,
+      joined: [{ car: '1800', files: ['CHANGELOG.md', 'docs/NOTES.md'] }],
       baseSha: 'c'.repeat(40),
       repairs: [{ id: '1704+1756', files: ['src/a.ts', 'src/b.ts'], summary: 'Fixed @bob `<tag>`' }],
       needsPerson: [{ id: '1800', reason: 'Tests still fail @alice' }],
@@ -38,6 +39,9 @@ describe('trainBody', () => {
     expect(body).toContain('src/a.ts');
     expect(body).toContain('1800');
     expect(body).toContain('Tests still fail alice');
+    expect(body).toContain('### Lists joined by code');
+    expect(body).toContain('CHANGELOG.md');
+    expect(body).toContain('docs/NOTES.md');
   });
 
   it('shortens a long title', () => {

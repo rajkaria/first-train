@@ -56,6 +56,7 @@ export interface PlanClash {
   a: string;
   b: string;
   files: string[];
+  soft?: boolean;
 }
 
 export interface PlanState {
@@ -70,6 +71,7 @@ export interface PlanState {
   dispatchWhy: string;
   existingNeedsPerson: NeedsPerson[];
   repairedSummaries: RepairSummary[];
+  leftOut: { car: RoundCar; why: Record<string, unknown> }[];
 }
 
 export interface MendEntry {
