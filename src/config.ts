@@ -18,6 +18,8 @@ export interface Config {
   checkMinutes: number;
   maxCars: number;
   limit: number;
+  maxRepairsPerRound?: number;
+  rescanMinutes?: number;
   until?: string;
   models: { crew: string; repair: string };
   budgetUsd: { night: number; repair: number };
@@ -53,6 +55,8 @@ const TOP_FIELDS = new Set([
   'checkMinutes',
   'maxCars',
   'limit',
+  'maxRepairsPerRound',
+  'rescanMinutes',
   'until',
   'models',
   'budgetUsd',
@@ -318,6 +322,18 @@ export function parseConfig(value: unknown): Config {
     if (lim !== undefined) limit = lim;
   }
 
+  let maxRepairsPerRound = 4;
+  if (value.maxRepairsPerRound !== undefined) {
+    const amount = readPositiveNumber(value.maxRepairsPerRound, 'maxRepairsPerRound', problems, true);
+    if (amount !== undefined) maxRepairsPerRound = amount;
+  }
+
+  let rescanMinutes = 20;
+  if (value.rescanMinutes !== undefined) {
+    const minutes = readPositiveNumber(value.rescanMinutes, 'rescanMinutes', problems, true);
+    if (minutes !== undefined) rescanMinutes = minutes;
+  }
+
   let until: string | undefined;
   if (value.until !== undefined) {
     if (typeof value.until !== 'string' || !TIME_PATTERN.test(value.until)) {
@@ -346,6 +362,8 @@ export function parseConfig(value: unknown): Config {
     checkMinutes,
     maxCars,
     limit,
+    maxRepairsPerRound,
+    rescanMinutes,
     models,
     budgetUsd,
   };

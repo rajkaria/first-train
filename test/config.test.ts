@@ -23,6 +23,8 @@ describe('parseConfig', () => {
       checkMinutes: 20,
       maxCars: 12,
       limit: 100,
+      maxRepairsPerRound: 4,
+      rescanMinutes: 20,
       models: { crew: 'deepseek:deepseek-flash', repair: 'deepseek-v4-pro' },
       budgetUsd: { night: 20, repair: 1 },
     });

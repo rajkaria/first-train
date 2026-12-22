@@ -14,8 +14,10 @@ const GIT_ENV: Record<string, string> = {
   GIT_CONFIG_NOSYSTEM: '1',
 };
 
+const SAFE_CONFIG = ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false'];
+
 function gitCommand(dir: string, args: readonly string[]): string[] {
-  return ['-c', 'core.hooksPath=/dev/null', '-C', dir, ...args];
+  return ['-c', 'core.hooksPath=/dev/null', ...SAFE_CONFIG, '-C', dir, ...args];
 }
 
 export function openRepo(dir: string): Repo {
@@ -34,7 +36,7 @@ export async function openMirror(url: string, dir: string): Promise<Repo> {
   const repo = openRepo(dir);
   if (!existsSync(join(dir, 'HEAD'))) {
     await mkdir(dir, { recursive: true });
-    await run('git', ['-c', 'core.hooksPath=/dev/null', 'init', '--bare', '--quiet', dir], {
+    await run('git', ['-c', 'core.hooksPath=/dev/null', ...SAFE_CONFIG, 'init', '--bare', '--quiet', dir], {
       env: GIT_ENV,
     });
     await repo.git(['remote', 'add', 'origin', url]);

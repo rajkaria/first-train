@@ -1,0 +1,16 @@
+{
+  "task": "22-gate-reasons",
+  "model": "deepseek-flash",
+  "exit": 0,
+  "startedAt": "2026-12-22T12:34:00.491Z",
+  "seconds": 3453,
+  "usd": 0.036699,
+  "inputTokens": 1468608,
+  "outputTokens": 30205,
+  "tools": {
+    "calls": 22,
+    "successes": 21,
+    "errors": 1,
+    "denials": 0
+  }
+}

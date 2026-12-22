@@ -143,3 +143,16 @@ SonarQube Cloud analyses pull requests to the main branch by itself. The gate is
 3. Code compares the folder with the export. The Inspector then accepts or refuses. Its rules are in `src/repair/inspect.ts`, and an agent cannot change its answer.
 4. The result becomes one merge commit with both authors' commits as parents. It is pushed as a pair branch, checked, and put through the gate.
 5. Two attempts. Then the pair goes to a person, with the evidence.
+
+## Night
+
+A night is a loop of rounds that runs without a person. One round is an Omega workflow whose tools run in order:
+
+1. `look` syncs the fork when configured, fetches the base and the ready pull request heads, tests every pair and keeps the fetched commits readable under `refs/first-train/hold/`. It writes `round.looked` with the counts. If the base and every head are the same as the last round and nothing is left, it writes `round.same` and the round ends.
+2. `base` reads the checks on the plain base. If they did not finish the round ends as waiting.
+3. `plan` builds the cars from ready pull requests, remembered repaired pairs and the memory verdicts, tests clashes, ranks the pairs to repair, and lets the Dispatcher propose an order that code checks.
+4. `mend` repairs up to `maxRepairsPerRound` pairs, two at a time, while the budget lasts. It asks the Detective about every pair that is not only lists. A same-fix or opposite clash goes to a person, and same-fix runs the cross test. Every final result is saved in memory under the pair key. A retryable failure is not saved.
+5. `board` chooses the train again with the repaired pairs and runs `board`.
+6. `note` writes `round.done`, loads the morning report when it is there, and records how many pairs have no verdict yet.
+
+Each step returns plain JSON for the next one and the runner saves the newest checkpoint to `checkpoint.json` by writing a temporary file, syncing it and renaming it. A broken, finished or older-version checkpoint is ignored. The night keeps its lock in `lock`, writes `night.start`, `night.waiting`, `night.alive`, `night.budget`, `round.failed`, `night.stopped` when a signal comes, and `night.done` at the end. Spend is summed from the ledger, so a restart adds it up again. Rounds wait for the rescan time when nothing is left, retry a failed round with a growing wait, and never start a round or a repair within 15 minutes of the end time. `first-train night` runs the loop and `first-train ride` runs one round.

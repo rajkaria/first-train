@@ -214,6 +214,67 @@ function gateFetch(pushed: { sha: string }, wrongSha = false): typeof fetch {
   }) as typeof fetch;
 }
 
+function failedGateFetch(
+  pushed: { sha: string },
+  files: { path: string; value: number }[],
+): typeof fetch {
+  return (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes('/api/project_pull_requests/list')) {
+      return new Response(
+        JSON.stringify({
+          pullRequests: [
+            {
+              key: '1',
+              analysisDate: '2024-01-01T00:00:00+0000',
+              commit: { sha: pushed.sha },
+              status: { qualityGateStatus: 'ERROR', bugs: 0, vulnerabilities: 0, codeSmells: 0 },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+    if (url.includes('project_status')) {
+      return new Response(
+        JSON.stringify({
+          projectStatus: {
+            status: 'ERROR',
+            conditions: [
+              {
+                metricKey: 'new_duplicated_lines_density',
+                status: 'ERROR',
+                actualValue: '49.5',
+                errorThreshold: '3',
+              },
+            ],
+          },
+        }),
+        { status: 200 },
+      );
+    }
+    if (url.includes('component_tree')) {
+      return new Response(
+        JSON.stringify({
+          components: files.map((file) => ({
+            key: `acme_app:${file.path}`,
+            path: file.path,
+            measures: [{ metric: 'new_duplicated_lines', value: String(file.value) }],
+          })),
+        }),
+        { status: 200 },
+      );
+    }
+    if (url.includes('/api/issues/search')) {
+      return new Response(JSON.stringify({ issues: [] }), { status: 200 });
+    }
+    if (url.includes('hotspots/search')) {
+      return new Response(JSON.stringify({ hotspots: [] }), { status: 200 });
+    }
+    return new Response('{}', { status: 200 });
+  }) as typeof fetch;
+}
+
 function passedBaseChecks(sha: string): CommitChecks {
   return {
     sha,
@@ -285,7 +346,13 @@ interface BuiltContext {
 
 async function buildContext(
   clash: ClashRepo,
-  options: { mend: FakeMend; wrongSha?: boolean; ledgerFile?: string; runDir?: string },
+  options: {
+    mend: FakeMend;
+    wrongSha?: boolean;
+    ledgerFile?: string;
+    runDir?: string;
+    makeGateFetch?: (pushed: { sha: string }) => typeof fetch;
+  },
 ): Promise<BuiltContext> {
   const runDir = options.runDir ?? (await tempDir());
   const ledgerFile = options.ledgerFile ?? join(runDir, 'ledger.jsonl');
@@ -301,7 +368,7 @@ async function buildContext(
     host: 'https://sonarcloud.io',
     projectKey: 'acme_app',
     token: 'sonar-token',
-    fetch: gateFetch(pushed, options.wrongSha === true),
+    fetch: options.makeGateFetch ? options.makeGateFetch(pushed) : gateFetch(pushed, options.wrongSha === true),
     sleep: async (ms) => {
       gateTime += ms;
     },
@@ -624,6 +691,53 @@ describe('repairPair', () => {
     expect(mender.calls()).toBe(2);
     expect(mender.inputs[0]?.prompt).toContain('Both pull requests work alone and break together.');
     expect(mender.inputs[0]?.prompt).toContain('test "both together" fails');
+  });
+
+  it('blames a pull request when the gate failure is outside the repaired files', async () => {
+    const clash = await contentClash();
+    const mender = makeMender(() => ({ outcome: 'edited', write: goodWrite }));
+    const { ctx } = await buildContext(clash, {
+      mend: mender,
+      makeGateFetch: (pushed) => failedGateFetch(pushed, [{ path: 'test/a.test.ts', value: 49.5 }]),
+    });
+    const result = await repairPair(ctx, {
+      baseSha: clash.baseSha,
+      baseChecks: passedBaseChecks(clash.baseSha),
+      a: clash.a,
+      b: clash.b,
+    });
+
+    expect(result.outcome).toBe('needs-person');
+    expect(result.gateBlame).toBe(clash.a.number);
+    expect(result.reason).toBe(
+      `${clash.a.number} does not pass the quality gate by itself: 49.5% of the new lines are copies, the limit is 3%.`,
+    );
+    expect(mender.calls()).toBe(1);
+    const blamed = ctx.ledger.entries().find((entry) => entry.kind === 'gate.blamed');
+    expect(blamed).toMatchObject({ id: '1704+1756', pullRequest: clash.a.number });
+  });
+
+  it('stops when the second attempt makes the same tree and keeps the gate detail', async () => {
+    const clash = await contentClash();
+    const mender = makeMender(() => ({ outcome: 'edited', write: goodWrite }));
+    const { ctx } = await buildContext(clash, {
+      mend: mender,
+      makeGateFetch: (pushed) => failedGateFetch(pushed, [{ path: 'f.txt', value: 49.5 }]),
+    });
+    const result = await repairPair(ctx, {
+      baseSha: clash.baseSha,
+      baseChecks: passedBaseChecks(clash.baseSha),
+      a: clash.a,
+      b: clash.b,
+    });
+
+    expect(result.outcome).toBe('needs-person');
+    expect(result.reason).toContain('same tree');
+    expect(mender.calls()).toBe(2);
+    const refused = ctx.ledger.entries().find((entry) => entry.kind === 'repair.refused');
+    expect(String(refused?.detail)).toContain('49.5% of the new lines are copies, the limit is 3%');
+    expect(String(refused?.detail)).toContain('f.txt');
+    expect(String(refused?.detail)).toContain('49.5 new duplicated lines');
   });
 
   it('reads both sides from the base-merged trees, not the pull request heads', async () => {

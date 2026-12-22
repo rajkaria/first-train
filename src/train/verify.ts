@@ -3,7 +3,7 @@ import type { Ledger } from '../ledger/ledger.js';
 import type { Entry } from '../ledger/ledger.js';
 import { resolveSha } from '../git/repo.js';
 import type { Gate, GateDeps } from '../sonar/gate.js';
-import { waitForGate, gateIssues } from '../sonar/gate.js';
+import { waitForGate, gateBlameIssues } from '../sonar/gate.js';
 import { compareChecks, type Verdict } from './baseline.js';
 import { waitForChecks, type CommitChecks, type CheckDeps } from './checks.js';
 import { publishBranch, publishPull, type PublishDeps } from './publish.js';
@@ -176,7 +176,7 @@ export async function prove(
 export async function failingGateIssues(ctx: Context, pull: number): Promise<string[]> {
   const deps = gateDeps(ctx);
   if (deps === null) return [];
-  const issues = await gateIssues(deps, { pullRequest: pull });
+  const issues = await gateBlameIssues(deps, { pullRequest: pull });
   return issues.map(
     (issue) => `${issue.file}${issue.line === null ? '' : `:${issue.line}`} ${issue.severity}: ${issue.message}`,
   );

@@ -78,6 +78,67 @@ describe('readGate', () => {
     expect(gate.reason).toContain('2 bugs');
   });
 
+  it('names each failed condition from the project status', async () => {
+    const { fetch } = makeFetch((url) => {
+      if (url.includes('project_status')) {
+        return new Response(
+          JSON.stringify({
+            projectStatus: {
+              status: 'ERROR',
+              conditions: [
+                {
+                  metricKey: 'new_duplicated_lines_density',
+                  status: 'ERROR',
+                  actualValue: '49.5',
+                  errorThreshold: '3',
+                },
+                { metricKey: 'new_coverage', status: 'OK', actualValue: '90', errorThreshold: '80' },
+              ],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return gateResponse({ qualityGateStatus: 'ERROR' });
+    });
+    const gate = await readGate(deps(fetch), want);
+    expect(gate.state).toBe('failed');
+    expect(gate.failed).toEqual([{ metric: 'new_duplicated_lines_density', actual: '49.5', limit: '3' }]);
+    expect(gate.reason).toBe(
+      'The quality gate failed: 49.5% of the new lines are copies, the limit is 3%.',
+    );
+  });
+
+  it('describes ratings, hotspots, coverage and unknown metrics', async () => {
+    const { fetch } = makeFetch((url) => {
+      if (!url.includes('project_status')) return gateResponse({ qualityGateStatus: 'ERROR' });
+      return new Response(
+        JSON.stringify({
+          projectStatus: {
+            status: 'ERROR',
+            conditions: [
+              { metricKey: 'reliability_rating', status: 'ERROR', actualValue: '4.0', errorThreshold: '1.0' },
+              { metricKey: 'security_rating', status: 'ERROR', actualValue: '3.0', errorThreshold: '1.0' },
+              { metricKey: 'sqale_rating', status: 'ERROR', actualValue: '5.0', errorThreshold: '1.0' },
+              { metricKey: 'security_hotspots_reviewed', status: 'ERROR', actualValue: '50', errorThreshold: '100' },
+              { metricKey: 'new_coverage', status: 'ERROR', actualValue: '40', errorThreshold: '80' },
+              { metricKey: 'custom_metric', status: 'ERROR', actualValue: '7', errorThreshold: '1' },
+            ],
+          },
+        }),
+        { status: 200 },
+      );
+    });
+    const gate = await readGate(deps(fetch), want);
+    expect(gate.reason).toContain('the reliability rating is D, the limit is A');
+    expect(gate.reason).toContain('the security rating is C, the limit is A');
+    expect(gate.reason).toContain('the maintainability rating is E, the limit is A');
+    expect(gate.reason).toContain('50% of the security hotspots are reviewed, the limit is 100%');
+    expect(gate.reason).toContain('the coverage of the new lines is 40%, the limit is 80%');
+    expect(gate.reason).toContain('custom_metric is 7, the limit is 1');
+    expect(gate.failed).toHaveLength(6);
+  });
+
   it('is waiting on NONE', async () => {
     const { fetch } = makeFetch(() => gateResponse({ qualityGateStatus: 'NONE' }, 'abc123', null));
     const gate = await readGate(deps(fetch), want);

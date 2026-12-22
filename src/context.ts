@@ -10,6 +10,7 @@ import { openMirror, type Repo } from './git/repo.js';
 import { openLedger, type Ledger } from './ledger/ledger.js';
 import { mend } from './repair/mender.js';
 import type { GateDeps } from './sonar/gate.js';
+import type { RunModel } from './crew/ask.js';
 
 export interface Context {
   config: Config;
@@ -21,6 +22,7 @@ export interface Context {
   gate: GateDeps | null;
   modelKeys: Record<string, string>;
   mend: typeof mend;
+  run?: RunModel;
   close: () => Promise<void>;
 }
 
@@ -71,7 +73,6 @@ export async function openContext(options: ContextOptions = {}): Promise<Context
   const runDir = resolve(runsDir, runId);
 
   const mirror = await openMirror(`https://github.com/${config.queue}.git`, mirrorDir(config.queue));
-  await mirror.git(['config', 'gc.auto', '0']);
 
   await mkdir(runDir, { recursive: true });
   const ledger = openLedger(join(runDir, 'ledger.jsonl'), runId);

@@ -8,6 +8,8 @@ import { needsPerson } from '../queue/scout.js';
 import { pairBody } from '../train/body.js';
 import { pairBranch, type Car } from '../train/couple.js';
 import { prove, failingGateIssues, type Proof } from '../train/verify.js';
+import { blameCars, formatIssue } from '../train/blame.js';
+import { gateBlameIssues, type GateIssue } from '../sonar/gate.js';
 import type { CommitChecks } from '../train/checks.js';
 import { shortHash } from '../util/text.js';
 import { openClash, readBlob, type ClashCase, type ClashFile, type Side } from './clash.js';
@@ -36,6 +38,7 @@ export interface PairResult {
   proof: Proof | null;
   attempts: AttemptFacts[];
   usd: number;
+  gateBlame?: number;
 }
 
 const MEND_TIMEOUT_MS = 30 * 60 * 1000;
@@ -125,12 +128,78 @@ function previousFeedback(ctx: Context, id: string): string {
 }
 
 interface Accepted {
-  outcome: 'repaired' | 'refused' | 'failed';
+  outcome: 'repaired' | 'refused' | 'failed' | 'needs-person';
   retryable: boolean;
   reason: string;
   proof: Proof | null;
   car: Car | null;
   feedback: string;
+  gateBlame?: number;
+}
+
+async function repairedFiles(ctx: Context, clash: ClashCase, tree: string): Promise<string[]> {
+  const { stdout } = await ctx.git.git(['diff', '--name-only', '-z', '--no-renames', clash.tree, tree]);
+  const changed = stdout.split('\0').filter((path) => path !== '');
+  return [...new Set([...changed, ...clash.clashing.map((file) => file.path)])];
+}
+
+async function issuesForGate(ctx: Context, pull: number): Promise<GateIssue[]> {
+  if (ctx.gate === null) return [];
+  try {
+    return await gateBlameIssues(ctx.gate, { pullRequest: pull });
+  } catch {
+    return [];
+  }
+}
+
+function pairCars(clash: ClashCase): Car[] {
+  return [clash.a, clash.b].map((side) => ({
+    id: String(side.number),
+    numbers: [side.number],
+    title: side.title,
+    sha: side.sha,
+  }));
+}
+
+function gateDetail(reason: string): string {
+  const prefix = 'The quality gate failed: ';
+  return reason.startsWith(prefix) ? reason.slice(prefix.length) : reason;
+}
+
+function refused(proof: Proof, feedback: string): Accepted {
+  return {
+    outcome: 'refused',
+    retryable: false,
+    reason: 'the checks or the gate failed',
+    proof,
+    car: null,
+    feedback,
+  };
+}
+
+async function gateOnlyRefusal(
+  ctx: Context,
+  id: string,
+  clash: ClashCase,
+  tree: string,
+  proof: Proof,
+): Promise<Accepted> {
+  const gate = proof.gate!;
+  const issues = await issuesForGate(ctx, proof.pull);
+  const changed = await repairedFiles(ctx, clash, tree);
+  const inRepaired = issues.filter((issue) => changed.includes(issue.file));
+  const lines = issues.map(formatIssue).slice(0, 20);
+  if (issues.length === 0 || inRepaired.length > 0) {
+    return refused(proof, [gate.reason, ...lines].filter((line) => line !== '').join('\n'));
+  }
+  const blamed = await blameCars(ctx.git, { baseSha: clash.baseSha, cars: pairCars(clash), issues });
+  if (blamed.car === null) {
+    return refused(proof, [gate.reason, ...lines].filter((line) => line !== '').join('\n'));
+  }
+  const pull = blamed.car.numbers[0]!;
+  const reason = `${pull} does not pass the quality gate by itself: ${gateDetail(gate.reason)}`;
+  ctx.ledger.write('gate.blamed', { id, pullRequest: pull, reason });
+  return { outcome: 'needs-person', retryable: false, reason, proof, car: null, feedback: '', gateBlame: pull };
 }
 
 async function acceptAndProve(
@@ -180,14 +249,18 @@ async function acceptAndProve(
     return { outcome: 'failed', retryable: false, reason: 'the checks did not finish', proof, car: null, feedback: '' };
   }
 
-  let feedback = proof.verdict.newFailures
-    .slice(0, 20)
-    .map((failure) => (failure.test === null ? `check ${failure.check}` : failure.test))
-    .join('\n');
-  if (feedback === '' && proof.gate !== null && !proof.gate.passed) {
-    feedback = (await failingGateIssues(ctx, proof.pull)).slice(0, 20).join('\n');
+  const gateFailed = proof.gate !== null && !proof.gate.passed;
+  if (proof.verdict.ok && gateFailed) {
+    return gateOnlyRefusal(ctx, id, clash, tree, proof);
   }
-  return { outcome: 'refused', retryable: false, reason: 'the checks or the gate failed', proof, car: null, feedback };
+  const tests = proof.verdict.newFailures.map((failure) =>
+    failure.test === null ? `check ${failure.check}` : failure.test,
+  );
+  const lines = tests.length > 0 ? tests : await failingGateIssues(ctx, proof.pull).catch(() => [] as string[]);
+  const feedback = [gateFailed ? proof.gate!.reason : '', ...lines.slice(0, 20)]
+    .filter((line) => line !== '')
+    .join('\n');
+  return refused(proof, feedback);
 }
 
 interface RunInput {
@@ -257,6 +330,7 @@ async function runTirionAttempts(
 ): Promise<PairResult> {
   const attempts: AttemptFacts[] = [];
   let usd = 0;
+  let lastTree: string | null = null;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     const step = await mendAttempt(ctx, id, clash, listMerged, attempt, input.failures);
     usd += step.usd;
@@ -287,6 +361,19 @@ async function runTirionAttempts(
       return result(id, 'failed', step.reason, how, files, null, null, attempts, usd, step.retryable);
     }
     if (step.outcome === 'accepted' && step.tree !== null) {
+      if (lastTree !== null && step.tree === lastTree) {
+        return result(
+          id,
+          'needs-person',
+          'the second attempt made the same tree as the first',
+          how,
+          files,
+          null,
+          null,
+          attempts,
+          usd,
+        );
+      }
       const accepted = await acceptAndProve(ctx, id, clash, step.tree, input.baseChecks, 'tirion');
       if (accepted.outcome === 'repaired') {
         return result(id, 'repaired', '', how, files, accepted.car, accepted.proof, attempts, usd);
@@ -294,6 +381,12 @@ async function runTirionAttempts(
       if (accepted.outcome === 'failed') {
         return result(id, 'failed', accepted.reason, how, files, null, accepted.proof, attempts, usd, accepted.retryable);
       }
+      if (accepted.outcome === 'needs-person') {
+        const outcome = result(id, 'needs-person', accepted.reason, how, files, null, accepted.proof, attempts, usd);
+        if (accepted.gateBlame !== undefined) outcome.gateBlame = accepted.gateBlame;
+        return outcome;
+      }
+      lastTree = step.tree;
       await logRefused(ctx, id, attempt, [
         { rule: 'checks-or-gate', file: '', detail: accepted.feedback || accepted.reason },
       ]);
@@ -561,6 +654,11 @@ async function listOnly(
     if (accepted.outcome === 'repaired') {
       return result(id, 'repaired', '', 'lists', files, accepted.car, accepted.proof, attempts, usd);
     }
+    if (accepted.outcome === 'needs-person') {
+      const outcome = result(id, 'needs-person', accepted.reason, 'lists', files, null, accepted.proof, attempts, usd);
+      if (accepted.gateBlame !== undefined) outcome.gateBlame = accepted.gateBlame;
+      return outcome;
+    }
     return result(id, 'failed', accepted.reason, 'lists', files, null, accepted.proof, attempts, usd, accepted.retryable);
   } finally {
     await rm(workDir, { recursive: true, force: true });
@@ -597,6 +695,7 @@ function logDone(ctx: Context, outcome: PairResult): void {
       findings: attempt.findings.map((finding) => ({ ...finding, detail: stripText(finding.detail) })),
     })),
     usd: outcome.usd,
+    ...(outcome.gateBlame === undefined ? {} : { gateBlame: outcome.gateBlame }),
   });
 }
 

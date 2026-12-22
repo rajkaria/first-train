@@ -20,7 +20,9 @@ export function escapeMd(text: string): string {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/([\\`*_{}[\]()#+\-.!|>~])/g, '\\$1');
+    .replace(/\\/g, '\\\\')
+    .replace(/([`*_[\]()#|~])/g, '\\$1')
+    .replace(/https?:\/\//gi, (match) => match.replace(':', '\\:'));
   return escaped.replace(/\r?\n/g, ' ');
 }
 
@@ -44,20 +46,19 @@ export function defaultWords(facts: Facts): ReportWords {
   if (facts.empty) {
     return {
       headline: 'Nothing was ready to leave',
-      text: 'Nothing was ready to leave. The queue had no pull request that could board.',
+      text: 'The queue had no pull request that could board.',
       from: 'template',
     };
   }
   if (facts.running) {
     return {
-      headline: 'The night is still running',
+      headline: 'The morning report',
       text: 'This run is still running. The report shows what has happened so far.',
       from: 'template',
     };
   }
   if (facts.train !== null) {
-    const left = facts.leftOut.length;
-    const tail = left === 0 ? 'Every ready pull request boarded.' : `${left} ${plural(left, 'pull request was', 'pull requests were')} left at the platform.`;
+    const tail = facts.leftOut.length === 0 ? 'Every ready pull request boarded.' : 'Some pull requests were left at the platform.';
     return {
       headline: 'The morning report',
       text: `One train is ready to merge. ${tail}`,

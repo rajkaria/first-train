@@ -1,0 +1,17 @@
+{
+  "task": "17-night",
+  "model": "deepseek-flash",
+  "exit": 143,
+  "startedAt": "2026-12-22T12:20:30.625Z",
+  "seconds": 5146,
+  "usd": 0.207585,
+  "inputTokens": 22557704,
+  "outputTokens": 177054,
+  "tools": {
+    "calls": 142,
+    "successes": 132,
+    "errors": 6,
+    "denials": 0
+  },
+  "error": "agent error: interrupted by termination signal (SIGTERM)"
+}

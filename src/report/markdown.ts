@@ -22,7 +22,7 @@ function trainSection(facts: Facts): string[] {
   out.push(`## ${count} ${plural(count, 'pull request', 'pull requests')} can land now`);
   out.push('');
   if (train === null) {
-    out.push(facts.empty ? 'Nothing was ready to leave.' : 'No train is ready yet.');
+    out.push(facts.empty ? 'Nothing boarded.' : 'No train is ready yet.');
     out.push('');
     return out;
   }
@@ -185,8 +185,13 @@ export function renderMarkdown(facts: Facts, words: MarkdownWords): string {
   out.push('');
   out.push(escapeMd(words.text));
   out.push('');
-  if (facts.running) {
+  const stated = `${words.headline} ${words.text}`;
+  if (facts.running && !stated.includes('still running')) {
     out.push('This run is still running.');
+    out.push('');
+  }
+  if (facts.empty && !stated.includes('Nothing was ready to leave')) {
+    out.push('Nothing was ready to leave.');
     out.push('');
   }
   out.push(linesText(trainSection(facts)));

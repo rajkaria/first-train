@@ -1,9 +1,16 @@
 import { trimTrailingSlashes } from '../util/text.js';
 
+export interface GateFailure {
+  metric: string;
+  actual: string;
+  limit: string;
+}
+
 export interface Gate {
   state: 'passed' | 'failed' | 'waiting' | 'error';
   passed: boolean;
   reason: string;
+  failed: GateFailure[];
   sha: string;
   analysedAt: string | null;
   url: string;
@@ -85,6 +92,7 @@ function errorGate(deps: GateDeps, pullRequest: number, reason: string, sha = ''
     state: 'error',
     passed: false,
     reason,
+    failed: [],
     sha,
     analysedAt: null,
     url: dashboardUrl(deps, pullRequest),
@@ -93,6 +101,75 @@ function errorGate(deps: GateDeps, pullRequest: number, reason: string, sha = ''
 
 function numberField(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+function textField(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return '';
+}
+
+const RATING_LETTERS = ['A', 'B', 'C', 'D', 'E'];
+
+function ratingLetter(value: string): string {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return value;
+  const index = Math.round(number) - 1;
+  return index >= 0 && index < RATING_LETTERS.length ? RATING_LETTERS[index]! : value;
+}
+
+function percent(value: string): string {
+  return value.endsWith('%') ? value : `${value}%`;
+}
+
+function ratingWords(metric: string, actual: string, limit: string): string | null {
+  const names: [string, string][] = [
+    ['reliability', 'reliability'],
+    ['security_rating', 'security'],
+    ['sqale_rating', 'maintainability'],
+  ];
+  const found = names.find(([needle]) => metric.includes(needle));
+  if (found === undefined) return null;
+  return `the ${found[1]} rating is ${ratingLetter(actual)}, the limit is ${ratingLetter(limit)}`;
+}
+
+function countWords(metric: string, actual: string, limit: string): string | null {
+  const names: [string, string][] = [
+    ['vulnerab', 'vulnerabilities'],
+    ['code_smell', 'code smells'],
+    ['bug', 'bugs'],
+  ];
+  const found = names.find(([needle]) => metric.includes(needle));
+  if (found === undefined) return null;
+  const noun = found[1];
+  const prefix = metric.startsWith('new_') ? 'new ' : '';
+  return `${actual} ${prefix}${noun}, the limit is ${limit}`;
+}
+
+function coverageWords(metric: string, actual: string, limit: string): string {
+  const where = metric.startsWith('new_') ? 'the new lines' : 'the code';
+  return `the coverage of ${where} is ${percent(actual)}, the limit is ${percent(limit)}`;
+}
+
+export function describeFailure(failure: GateFailure): string {
+  const { metric, actual, limit } = failure;
+  if (metric.includes('duplicated_lines_density')) {
+    const scope = metric.startsWith('new_') ? 'the new lines' : 'the lines';
+    return `${percent(actual)} of ${scope} are copies, the limit is ${percent(limit)}`;
+  }
+  const rating = ratingWords(metric, actual, limit);
+  if (rating !== null) return rating;
+  if (metric.includes('hotspots_reviewed')) {
+    return `${percent(actual)} of the security hotspots are reviewed, the limit is ${percent(limit)}`;
+  }
+  if (metric.includes('coverage')) return coverageWords(metric, actual, limit);
+  const count = countWords(metric, actual, limit);
+  if (count !== null) return count;
+  return `${metric} is ${actual}, the limit is ${limit}`;
+}
+
+export function failureDetail(failures: readonly GateFailure[]): string {
+  return failures.map(describeFailure).join('; ');
 }
 
 export async function readGate(deps: GateDeps, want: { pullRequest: number; sha: string }): Promise<Gate> {
@@ -113,6 +190,7 @@ export async function readGate(deps: GateDeps, want: { pullRequest: number; sha:
       state: 'waiting',
       passed: false,
       reason: `Sonar has no analysis for pull request ${want.pullRequest} yet.`,
+      failed: [],
       sha: '',
       analysedAt: null,
       url: dashboardUrl(deps, want.pullRequest),
@@ -128,23 +206,16 @@ export async function readGate(deps: GateDeps, want: { pullRequest: number; sha:
       state: 'waiting',
       passed: false,
       reason: 'Sonar has not analysed this commit yet.',
+      failed: [],
     };
   }
   const status = isObject(entry.status) ? entry.status : {};
   const gateStatus = status.qualityGateStatus;
   if (gateStatus === 'OK') {
-    return { ...base, state: 'passed', passed: true, reason: 'The quality gate passed.' };
+    return { ...base, state: 'passed', passed: true, reason: 'The quality gate passed.', failed: [] };
   }
   if (gateStatus === 'ERROR') {
-    const bugs = numberField(status.bugs);
-    const vulnerabilities = numberField(status.vulnerabilities);
-    const codeSmells = numberField(status.codeSmells);
-    return {
-      ...base,
-      state: 'failed',
-      passed: false,
-      reason: `The quality gate failed: ${bugs} bugs, ${vulnerabilities} vulnerabilities, ${codeSmells} code smells.`,
-    };
+    return failedGate(deps, want.pullRequest, base, status);
   }
   if (gateStatus === 'NONE') {
     return {
@@ -152,6 +223,7 @@ export async function readGate(deps: GateDeps, want: { pullRequest: number; sha:
       state: 'waiting',
       passed: false,
       reason: 'Sonar has no quality gate result for this analysis yet.',
+      failed: [],
     };
   }
   return {
@@ -159,6 +231,38 @@ export async function readGate(deps: GateDeps, want: { pullRequest: number; sha:
     state: 'error',
     passed: false,
     reason: 'Sonar gave an unknown quality gate status.',
+    failed: [],
+  };
+}
+
+async function failedGate(
+  deps: GateDeps,
+  pullRequest: number,
+  base: { sha: string; analysedAt: string | null; url: string },
+  status: Record<string, unknown>,
+): Promise<Gate> {
+  const conditions = await gateConditions(deps, { pullRequest }).catch(() => [] as GateCondition[]);
+  const failed: GateFailure[] = conditions
+    .filter((condition) => condition.status !== 'OK' && condition.status !== '')
+    .map((condition) => ({ metric: condition.metricKey, actual: condition.actual, limit: condition.limit }));
+  if (failed.length > 0) {
+    return {
+      ...base,
+      state: 'failed',
+      passed: false,
+      reason: `The quality gate failed: ${failureDetail(failed)}.`,
+      failed,
+    };
+  }
+  const bugs = numberField(status.bugs);
+  const vulnerabilities = numberField(status.vulnerabilities);
+  const codeSmells = numberField(status.codeSmells);
+  return {
+    ...base,
+    state: 'failed',
+    passed: false,
+    failed: [],
+    reason: `The quality gate failed: ${bugs} bugs, ${vulnerabilities} vulnerabilities, ${codeSmells} code smells.`,
   };
 }
 
@@ -232,6 +336,8 @@ export async function gateIssues(deps: GateDeps, want: { pullRequest: number }):
 export interface GateCondition {
   metricKey: string;
   status: string;
+  actual: string;
+  limit: string;
 }
 
 export async function gateConditions(deps: GateDeps, want: { pullRequest: number }): Promise<GateCondition[]> {
@@ -249,6 +355,8 @@ export async function gateConditions(deps: GateDeps, want: { pullRequest: number
     out.push({
       metricKey: typeof item.metricKey === 'string' ? item.metricKey : '',
       status: typeof item.status === 'string' ? item.status : '',
+      actual: textField(item.actualValue),
+      limit: textField(item.errorThreshold),
     });
   }
   return out;

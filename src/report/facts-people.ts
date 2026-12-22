@@ -24,9 +24,15 @@ function pairParts(raw: Obj, id: string): { a: string; b: string } {
 }
 
 function rivalItem(raw: Obj, seq: number, titles: Map<string, string>): RivalFact | null {
-  const verdict = str(raw.verdict) || str(raw.clashKind) || str(raw.detectiveKind) || str(raw.resultKind) || str(raw.result);
+  const verdict =
+    str(raw.verdict) ||
+    str(raw.clashKind) ||
+    str(raw.detectiveKind) ||
+    str(raw.resultKind) ||
+    str(raw.result) ||
+    str(raw.kind);
   if (verdict !== 'same-fix') return null;
-  const id = str(raw.id) || str(raw.pair) || str(raw.key) || `${str(raw.a)}+${str(raw.b)}`;
+  const id = str(raw.id) || str(raw.pair) || str(raw.pairKey) || str(raw.key) || `${str(raw.a)}+${str(raw.b)}`;
   const { a, b } = pairParts(raw, id);
   if (a === '' && b === '') return null;
   const cross = obj(raw.cross);
@@ -34,16 +40,19 @@ function rivalItem(raw: Obj, seq: number, titles: Map<string, string>): RivalFac
     str(raw.sentence) ||
     str(raw.crossSentence) ||
     str(raw.crossTest) ||
+    str(raw.crossTestSentence) ||
     (typeof raw.cross === 'string' ? raw.cross : '') ||
     str(cross?.sentence);
   const why = str(raw.why) || str(raw.reason);
   const titleList = arr(raw.titles).map(str);
+  const aRecord = obj(raw.a);
+  const bRecord = obj(raw.b);
   return {
     id: id || `${a}+${b}`,
     a,
     b,
-    aTitle: str(raw.aTitle) || titleList[0] || titles.get(a) || '',
-    bTitle: str(raw.bTitle) || titleList[1] || titles.get(b) || '',
+    aTitle: str(raw.aTitle) || str(aRecord?.title) || titleList[0] || titles.get(a) || '',
+    bTitle: str(raw.bTitle) || str(bRecord?.title) || titleList[1] || titles.get(b) || '',
     sentence,
     why,
     seq,

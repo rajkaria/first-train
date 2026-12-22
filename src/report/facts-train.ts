@@ -154,14 +154,30 @@ function trainCars(raw: Obj, titles: Map<string, string>): TrainCarFact[] {
   return cars;
 }
 
+function closedPulls(entries: readonly Entry[], afterSeq: number): Set<number> {
+  const closed = new Set<number>();
+  for (const entry of entries) {
+    if (entry.seq <= afterSeq || entry.kind !== 'effect.done') continue;
+    const key = str(entry.key);
+    const what = str(entry.what);
+    if (!key.includes(':close:') && !what.startsWith('close pull request')) continue;
+    const result = obj(entry.result);
+    const number = num(result?.number) || num(entry.number);
+    if (number > 0) closed.add(number);
+  }
+  return closed;
+}
+
 export function readTrain(entries: readonly Entry[], queue: string, titles: Map<string, string>): TrainFacts | null {
   let latest: Entry | null = null;
   for (const entry of entries) {
-    if (entry.kind === 'train.done' && entry.outcome === 'ready') latest = entry;
+    if (entry.kind !== 'train.done' || entry.outcome !== 'ready') continue;
+    if (closedPulls(entries, entry.seq).has(num(entry.pull))) continue;
+    latest = entry;
   }
   if (latest === null) {
     for (const entry of entries) {
-      if (entry.kind !== 'round.done') continue;
+      if (entry.kind !== 'round.done' || entry.outcome !== 'ready') continue;
       if (str(entry.branch) !== '' && (num(entry.pull) > 0 || str(entry.sha) !== '')) latest = entry;
     }
   }

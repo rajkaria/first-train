@@ -6,6 +6,8 @@ import { runScanCommand, USAGE, UsageError } from './commands/scan.js';
 import { runInitCommand } from './commands/init.js';
 import { runRepairCommand } from './commands/repair.js';
 import { runReportCommand } from './commands/report.js';
+import { runNightCommand } from './commands/night.js';
+import { runRideCommand } from './commands/ride.js';
 
 export interface CliIo {
   stdout: (text: string) => void;
@@ -50,6 +52,12 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     }
     if (command === 'repair') {
       return await runRepairCommand(rest, io);
+    }
+    if (command === 'night') {
+      return await runNightCommand(rest, io);
+    }
+    if (command === 'ride') {
+      return await runRideCommand(rest, io);
     }
     if (command === 'report') {
       return await runReportCommand(rest, io);

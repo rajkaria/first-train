@@ -64,8 +64,11 @@ function pullLink(facts: Facts, number: number): string {
 
 function headerSection(facts: Facts, words: HtmlWords): string {
   const notes: string[] = [];
-  if (facts.running) notes.push('<p class="lede">This run is still running.</p>');
-  if (facts.empty && !`${words.headline} ${words.text}`.includes('Nothing was ready to leave')) {
+  const stated = `${words.headline} ${words.text}`;
+  if (facts.running && !stated.includes('still running')) {
+    notes.push('<p class="lede">This run is still running.</p>');
+  }
+  if (facts.empty && !stated.includes('Nothing was ready to leave')) {
     notes.push('<p class="lede">Nothing was ready to leave.</p>');
   }
   return `<header><p class="kicker">First Train morning report</p><h1>${h(words.headline)}</h1><p class="lede">${h(words.text)}</p>${notes.join('')}</header>`;
@@ -76,7 +79,7 @@ function trainSection(facts: Facts): string {
   const count = train === null ? 0 : train.cars.reduce((sum, car) => sum + car.numbers.length, 0);
   const out = [`<section><h2 class="num">${count} ${plural(count, 'pull request', 'pull requests')} can land now</h2>`];
   if (train === null) {
-    out.push(`<p>${facts.empty ? 'Nothing was ready to leave.' : 'No train is ready yet.'}</p></section>`);
+    out.push(`<p>${facts.empty ? 'Nothing boarded.' : 'No train is ready yet.'}</p></section>`);
     return out.join('');
   }
   const button = safeHref(train.pullUrl) !== ''

@@ -17,6 +17,8 @@ export const USAGE = [
   '  first-train scan <owner/repo> [--base b] [--limit n] [--max-cars n] [--json]  list pull requests that can land together',
   '  first-train init [owner/repo] [--config file] [--queue owner/repo] [--dry-run] [--force]  write the config and checks workflow',
   '  first-train repair <number> <number> [--config file] [--runs dir] [--run id]  repair a clash between two pull requests',
+  '  first-train night [--config file] [--until 08:30 | --hours 7] [--run id] [--rescan 20] [--stop-when-done]  work through the night',
+  '  first-train ride [--config file]  run one round and print the summary',
   '  first-train report [run id] [--runs folder] [--html file] [--md file] [--open]  write the morning report',
   '  first-train help  show this help',
   '  first-train --version  show the version',
