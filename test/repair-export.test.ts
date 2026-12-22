@@ -1,28 +1,11 @@
-import { access, chmod, lstat, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { access, chmod, lstat, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { readBlob } from '../src/repair/clash.js';
 import { exportTree, readBack, writeTree } from '../src/repair/export.js';
-import { makeRepo, type TestRepo } from './helpers/repo.js';
+import { tempSetup } from './helpers/repo.js';
 
-const cleanups: Array<() => Promise<void>> = [];
-
-afterEach(async () => {
-  await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()));
-});
-
-async function repo(): Promise<TestRepo> {
-  const t = await makeRepo();
-  cleanups.push(t.cleanup);
-  return t;
-}
-
-async function tempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'first-train-export-'));
-  cleanups.push(() => rm(dir, { recursive: true, force: true }));
-  return dir;
-}
+const { repo, tempDir } = tempSetup();
 
 describe('exportTree', () => {
   it('turns an outside symlink into a plain file and removes CLAUDE.md', async () => {
@@ -34,7 +17,7 @@ describe('exportTree', () => {
     await t.commitAll('base');
     const tree = (await t.repo.git(['rev-parse', 'HEAD^{tree}'])).stdout.trim();
 
-    const dir = await tempDir();
+    const dir = await tempDir('first-train-export-');
     await exportTree(t.repo, tree, dir);
 
     const info = await lstat(join(dir, 'outside-link'));
@@ -56,7 +39,7 @@ describe('readBack and writeTree', () => {
     await t.commitAll('base');
     const tree = (await t.repo.git(['rev-parse', 'HEAD^{tree}'])).stdout.trim();
 
-    const dir = await tempDir();
+    const dir = await tempDir('first-train-export-');
     await exportTree(t.repo, tree, dir);
     await writeFile(join(dir, 'run.sh'), '#!/bin/sh\necho new\n');
 
@@ -76,13 +59,28 @@ describe('readBack and writeTree', () => {
     expect(listed.startsWith('100755 blob ')).toBe(true);
   });
 
+  it('reads back paths with spaces and a newline', async () => {
+    const t = await repo();
+    await t.write('with space.txt', 'same\n');
+    await t.write('line\nbreak.txt', 'same\n');
+    await t.commitAll('base');
+    const tree = (await t.repo.git(['rev-parse', 'HEAD^{tree}'])).stdout.trim();
+
+    const dir = await tempDir('first-train-export-');
+    await writeFile(join(dir, 'with space.txt'), 'same\n');
+    await writeFile(join(dir, 'line\nbreak.txt'), 'same\n');
+
+    const back = await readBack(t.repo, tree, dir);
+    expect(back).toEqual({ changed: [], added: [], deleted: [], odd: [] });
+  });
+
   it('reports added and deleted files and refuses a path not in the tree', async () => {
     const t = await repo();
     await t.write('one.txt', 'one\n');
     await t.commitAll('base');
     const tree = (await t.repo.git(['rev-parse', 'HEAD^{tree}'])).stdout.trim();
 
-    const dir = await tempDir();
+    const dir = await tempDir('first-train-export-');
     await exportTree(t.repo, tree, dir);
     await rm(join(dir, 'one.txt'));
     await writeFile(join(dir, 'two.txt'), 'two\n');

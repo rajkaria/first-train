@@ -1,28 +1,10 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { commitMerge, testMerge, testMerges } from '../src/git/merge.js';
 import { assertSafeRef, fetchRefs, openMirror, resolveSha } from '../src/git/repo.js';
-import { makeRepo, type TestRepo } from './helpers/repo.js';
+import { tempSetup } from './helpers/repo.js';
 
-const cleanups: Array<() => Promise<void>> = [];
-
-afterEach(async () => {
-  await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()));
-});
-
-async function repo(): Promise<TestRepo> {
-  const t = await makeRepo();
-  cleanups.push(t.cleanup);
-  return t;
-}
-
-async function tempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'first-train-mirror-'));
-  cleanups.push(() => rm(dir, { recursive: true, force: true }));
-  return dir;
-}
+const { repo, tempDir } = tempSetup();
 
 describe('testMerge', () => {
   it('merges non-overlapping changes cleanly', async () => {
@@ -284,7 +266,7 @@ describe('repo', () => {
     await src.write('g.txt', 'y\n');
     const feature = await src.commitAll('feature');
 
-    const mirrorDir = await tempDir();
+    const mirrorDir = await tempDir('first-train-mirror-');
     const mirror = await openMirror(src.dir, join(mirrorDir, 'mirror.git'));
     await fetchRefs(mirror, [
       'refs/heads/main:refs/first-train/main',

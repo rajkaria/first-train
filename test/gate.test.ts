@@ -32,20 +32,19 @@ function listResponse(pullRequests: unknown[]): Response {
   return new Response(JSON.stringify({ pullRequests }), { status: 200 });
 }
 
+function gateResponse(
+  status: Record<string, unknown>,
+  sha = 'abc123',
+  analysisDate: string | null = '2026-12-22T10:44:49+0000',
+): Response {
+  return listResponse([{ key: '7', analysisDate, commit: { sha }, status }]);
+}
+
 const want = { pullRequest: 7, sha: 'abc123' };
 
 describe('readGate', () => {
   it('passes only when the wanted sha has status OK', async () => {
-    const { fetch, calls } = makeFetch(() =>
-      listResponse([
-        {
-          key: '7',
-          analysisDate: '2026-12-22T10:44:49+0000',
-          commit: { sha: 'abc123' },
-          status: { qualityGateStatus: 'OK' },
-        },
-      ]),
-    );
+    const { fetch, calls } = makeFetch(() => gateResponse({ qualityGateStatus: 'OK' }));
     const gate = await readGate(deps(fetch), want);
     expect(gate).toMatchObject({ state: 'passed', passed: true, sha: 'abc123' });
     expect(gate.analysedAt).toBe('2026-12-22T10:44:49+0000');
@@ -62,16 +61,7 @@ describe('readGate', () => {
   });
 
   it('is waiting when the analysis is for another commit', async () => {
-    const { fetch } = makeFetch(() =>
-      listResponse([
-        {
-          key: '7',
-          analysisDate: '2026-12-22T10:44:49+0000',
-          commit: { sha: 'oldsha' },
-          status: { qualityGateStatus: 'OK' },
-        },
-      ]),
-    );
+    const { fetch } = makeFetch(() => gateResponse({ qualityGateStatus: 'OK' }, 'oldsha'));
     const gate = await readGate(deps(fetch), want);
     expect(gate.passed).toBe(false);
     expect(gate.state).toBe('waiting');
@@ -80,14 +70,7 @@ describe('readGate', () => {
 
   it('fails on ERROR with the counts', async () => {
     const { fetch } = makeFetch(() =>
-      listResponse([
-        {
-          key: '7',
-          analysisDate: '2026-12-22T10:44:49+0000',
-          commit: { sha: 'abc123' },
-          status: { qualityGateStatus: 'ERROR', bugs: 2, vulnerabilities: 1, codeSmells: 5 },
-        },
-      ]),
+      gateResponse({ qualityGateStatus: 'ERROR', bugs: 2, vulnerabilities: 1, codeSmells: 5 }),
     );
     const gate = await readGate(deps(fetch), want);
     expect(gate.passed).toBe(false);
@@ -96,16 +79,7 @@ describe('readGate', () => {
   });
 
   it('is waiting on NONE', async () => {
-    const { fetch } = makeFetch(() =>
-      listResponse([
-        {
-          key: '7',
-          analysisDate: null,
-          commit: { sha: 'abc123' },
-          status: { qualityGateStatus: 'NONE' },
-        },
-      ]),
-    );
+    const { fetch } = makeFetch(() => gateResponse({ qualityGateStatus: 'NONE' }, 'abc123', null));
     const gate = await readGate(deps(fetch), want);
     expect(gate.passed).toBe(false);
     expect(gate.state).toBe('waiting');
@@ -113,14 +87,7 @@ describe('readGate', () => {
 
   it('is an error on an unknown status', async () => {
     const { fetch } = makeFetch(() =>
-      listResponse([
-        {
-          key: '7',
-          analysisDate: null,
-          commit: { sha: 'abc123' },
-          status: { qualityGateStatus: 'SOMETHING_NEW' },
-        },
-      ]),
+      gateResponse({ qualityGateStatus: 'SOMETHING_NEW' }, 'abc123', null),
     );
     const gate = await readGate(deps(fetch), want);
     expect(gate.passed).toBe(false);
@@ -144,14 +111,7 @@ describe('waitForGate', () => {
     const { fetch } = makeFetch(() => {
       round += 1;
       if (round === 1) return listResponse([]);
-      return listResponse([
-        {
-          key: '7',
-          analysisDate: '2026-12-22T10:44:49+0000',
-          commit: { sha: 'abc123' },
-          status: { qualityGateStatus: 'OK' },
-        },
-      ]);
+      return gateResponse({ qualityGateStatus: 'OK' });
     });
     const gate = await waitForGate(
       deps(fetch, {

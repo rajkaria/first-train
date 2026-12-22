@@ -1,18 +1,8 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { mapClashes } from '../src/queue/map.js';
-import { makeRepo, type TestRepo } from './helpers/repo.js';
+import { tempSetup } from './helpers/repo.js';
 
-const cleanups: Array<() => Promise<void>> = [];
-
-afterEach(async () => {
-  await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()));
-});
-
-async function repo(): Promise<TestRepo> {
-  const t = await makeRepo();
-  cleanups.push(t.cleanup);
-  return t;
-}
+const { repo } = tempSetup();
 
 describe('mapClashes', () => {
   it('finds a clashing pair and a pull request that clashes with the base', async () => {

@@ -1,35 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { commitMerge, testMerge } from '../src/git/merge.js';
 import type { Repo } from '../src/git/repo.js';
 import { couple, pairBranch, trainBranch, type Car } from '../src/train/couple.js';
-import { makeRepo, type TestRepo } from './helpers/repo.js';
+import { commitOnBranch, tempSetup } from './helpers/repo.js';
 
-const cleanups: Array<() => Promise<void>> = [];
-
-afterEach(async () => {
-  await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()));
-});
-
-async function repo(): Promise<TestRepo> {
-  const t = await makeRepo();
-  cleanups.push(t.cleanup);
-  return t;
-}
-
-async function commitOnBranch(
-  t: TestRepo,
-  baseSha: string,
-  name: string,
-  files: Record<string, string>,
-  message: string,
-): Promise<string> {
-  await t.checkout('main');
-  await t.repo.git(['checkout', '--quiet', '-b', name, baseSha]);
-  for (const [path, content] of Object.entries(files)) {
-    await t.write(path, content);
-  }
-  return t.commitAll(message);
-}
+const { repo } = tempSetup();
 
 function car(id: number, title: string, sha: string): Car {
   return { id: String(id), numbers: [id], title, sha };
@@ -49,9 +24,9 @@ describe('couple', () => {
     await t.write('base.txt', 'base\n');
     const baseSha = await t.commitAll('base');
 
-    const sha1 = await commitOnBranch(t, baseSha, 'one', { 'one.txt': 'one\n' }, 'add one');
-    const sha2 = await commitOnBranch(t, baseSha, 'two', { 'two.txt': 'two\n' }, 'add two');
-    const sha3 = await commitOnBranch(t, baseSha, 'three', { 'three.txt': 'three\n' }, 'add three');
+    const sha1 = await commitOnBranch(t, baseSha, 'one', { 'one.txt': 'one\n' }, null, 'add one');
+    const sha2 = await commitOnBranch(t, baseSha, 'two', { 'two.txt': 'two\n' }, null, 'add two');
+    const sha3 = await commitOnBranch(t, baseSha, 'three', { 'three.txt': 'three\n' }, null, 'add three');
     const cars = [car(1704, 'Add one', sha1), car(1756, 'Add two', sha2), car(1800, 'Add three', sha3)];
 
     const result = await couple(t.repo, { baseSha, cars });
@@ -87,11 +62,11 @@ describe('couple', () => {
 
     const two = [...lines];
     for (let i = 0; i < 24; i += 1) two[i] = `two changed line ${i}\n`;
-    const twoSha = await commitOnBranch(t, baseSha, 'two', { 'f.txt': two.join('') }, 'edit most of f');
+    const twoSha = await commitOnBranch(t, baseSha, 'two', { 'f.txt': two.join('') }, null, 'edit most of f');
 
     const three = [...lines];
     for (let i = 25; i < 40; i += 1) three[i] = `three changed line ${i}\n`;
-    const threeSha = await commitOnBranch(t, baseSha, 'three', { 'f.txt': three.join('') }, 'edit the rest of f');
+    const threeSha = await commitOnBranch(t, baseSha, 'three', { 'f.txt': three.join('') }, null, 'edit the rest of f');
 
     await combinedMerge(t.repo, baseSha, renameSha, twoSha);
     await combinedMerge(t.repo, baseSha, renameSha, threeSha);
@@ -113,8 +88,8 @@ describe('couple', () => {
     const t = await repo();
     await t.write('base.txt', 'base\n');
     const baseSha = await t.commitAll('base');
-    const sha1 = await commitOnBranch(t, baseSha, 'one', { 'one.txt': 'one\n' }, 'add one');
-    const sha2 = await commitOnBranch(t, baseSha, 'two', { 'two.txt': 'two\n' }, 'add two');
+    const sha1 = await commitOnBranch(t, baseSha, 'one', { 'one.txt': 'one\n' }, null, 'add one');
+    const sha2 = await commitOnBranch(t, baseSha, 'two', { 'two.txt': 'two\n' }, null, 'add two');
     const cars = [car(1704, 'Add one', sha1), car(1756, 'Add two', sha2)];
 
     const first = await couple(t.repo, { baseSha, cars });
@@ -130,8 +105,8 @@ describe('couple', () => {
     const t = await repo();
     await t.write('f.txt', 'base\n');
     const baseSha = await t.commitAll('base');
-    const a = await commitOnBranch(t, baseSha, 'a', { 'f.txt': 'from a\n' }, 'change from a');
-    const b = await commitOnBranch(t, baseSha, 'b', { 'f.txt': 'from b\n' }, 'change from b');
+    const a = await commitOnBranch(t, baseSha, 'a', { 'f.txt': 'from a\n' }, null, 'change from a');
+    const b = await commitOnBranch(t, baseSha, 'b', { 'f.txt': 'from b\n' }, null, 'change from b');
 
     await t.checkout('main');
     await t.repo.git(['checkout', '--quiet', '-b', 'repair', a]);
@@ -168,7 +143,7 @@ describe('couple', () => {
     const t = await repo();
     await t.write('base.txt', 'base\n');
     const baseSha = await t.commitAll('base');
-    const sha1 = await commitOnBranch(t, baseSha, 'one', { 'one.txt': 'one\n' }, 'add one');
+    const sha1 = await commitOnBranch(t, baseSha, 'one', { 'one.txt': 'one\n' }, null, 'add one');
     const c = car(1704, 'Add one', sha1);
 
     const result = await couple(t.repo, { baseSha, cars: [c, c] });

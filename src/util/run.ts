@@ -10,7 +10,7 @@ export interface RunResult {
 export interface RunOptions {
   cwd?: string;
   env?: Record<string, string>;
-  input?: string;
+  input?: string | Buffer;
   timeoutMs?: number;
   okCodes?: number[];
 }

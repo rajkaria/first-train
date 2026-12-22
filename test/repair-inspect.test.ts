@@ -1,23 +1,12 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { openClash, readBlob, type ClashFile } from '../src/repair/clash.js';
 import { exportTree, readBack } from '../src/repair/export.js';
 import { inspectRepair, type InspectInput, type Inspection, type Reader } from '../src/repair/inspect.js';
-import { makeRepo, type TestRepo } from './helpers/repo.js';
+import { tempSetup } from './helpers/repo.js';
 
-const cleanups: Array<() => Promise<void>> = [];
-
-afterEach(async () => {
-  await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()));
-});
-
-async function repo(): Promise<TestRepo> {
-  const t = await makeRepo();
-  cleanups.push(t.cleanup);
-  return t;
-}
+const { repo, tempDir } = tempSetup();
 
 function reader(map: Record<string, string | null>): Reader {
   return async (path) => map[path] ?? null;
@@ -230,8 +219,7 @@ describe('inspectRepair acceptance', () => {
     });
     expect(clash.clashing.map((file) => file.path)).toEqual(['f.txt']);
 
-    const dir = await mkdtemp(join(tmpdir(), 'first-train-repair-'));
-    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    const dir = await tempDir('first-train-repair-');
     await exportTree(t.repo, clash.tree, dir);
     await writeFile(join(dir, 'f.txt'), 'header\nA1\nA2\nB1\nB2\n');
 

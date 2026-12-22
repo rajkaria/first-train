@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { afterEach } from 'vitest';
 import { openRepo, resolveSha, type Repo } from '../../src/git/repo.js';
 
 export interface TestRepo {
@@ -47,4 +48,53 @@ export async function makeRepo(): Promise<TestRepo> {
     sha: (ref) => resolveSha(repo, ref),
     cleanup: () => rm(dir, { recursive: true, force: true }),
   };
+}
+
+export function tempSetup(): {
+  repo(): Promise<TestRepo>;
+  tempDir(prefix?: string): Promise<string>;
+  track(cleanup: () => Promise<void>): void;
+} {
+  const cleanups: Array<() => Promise<void>> = [];
+  afterEach(async () => {
+    await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()));
+  });
+  return {
+    async repo() {
+      const t = await makeRepo();
+      cleanups.push(t.cleanup);
+      return t;
+    },
+    async tempDir(prefix = 'first-train-test-') {
+      const dir = await mkdtemp(join(tmpdir(), prefix));
+      cleanups.push(() => rm(dir, { recursive: true, force: true }));
+      return dir;
+    },
+    track(cleanup) {
+      cleanups.push(cleanup);
+    },
+  };
+}
+
+export async function commitOnBranch(
+  t: TestRepo,
+  baseSha: string,
+  name: string,
+  files: Record<string, string> | null,
+  remove: readonly string[] | null,
+  message: string,
+): Promise<string> {
+  await t.checkout('main');
+  await t.repo.git(['checkout', '--quiet', '-b', name, baseSha]);
+  if (files !== null) {
+    for (const [path, content] of Object.entries(files)) {
+      await t.write(path, content);
+    }
+  }
+  if (remove !== null) {
+    for (const path of remove) {
+      await t.repo.git(['rm', '--quiet', path]);
+    }
+  }
+  return t.commitAll(message);
 }

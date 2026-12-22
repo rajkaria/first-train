@@ -1,45 +1,16 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { createFakeGitHub } from '../src/github/fake.js';
 import { scan } from '../src/queue/scan.js';
 import { scanText } from '../src/report/scan-text.js';
-import type { PullRequest } from '../src/types.js';
-import { makeRepo, type TestRepo } from './helpers/repo.js';
+import { pull } from './helpers/pulls.js';
+import { tempSetup } from './helpers/repo.js';
 
-const cleanups: Array<() => Promise<void>> = [];
+const { repo, tempDir } = tempSetup();
 
-afterEach(async () => {
-  await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()));
-});
-
-async function setup(): Promise<{ source: TestRepo; cache: string }> {
-  const source = await makeRepo();
-  cleanups.push(source.cleanup);
-  const cache = await mkdtemp(join(tmpdir(), 'first-train-cache-'));
-  cleanups.push(() => rm(cache, { recursive: true, force: true }));
+async function setup() {
+  const source = await repo();
+  const cache = await tempDir('first-train-cache-');
   return { source, cache };
-}
-
-function pull(number: number, overrides: Partial<PullRequest> = {}): PullRequest {
-  return {
-    number,
-    title: `Pull ${number}`,
-    author: 'alice',
-    headSha: 'wrong-sha',
-    baseRef: 'main',
-    createdAt: '2024-01-01T00:00:00Z',
-    updatedAt: '2024-01-02T00:00:00Z',
-    isDraft: false,
-    mergeable: 'MERGEABLE',
-    checks: 'passed',
-    approved: false,
-    additions: 1,
-    deletions: 0,
-    url: `https://github.com/owner/repo/pull/${number}`,
-    ...overrides,
-  };
 }
 
 describe('scan', () => {

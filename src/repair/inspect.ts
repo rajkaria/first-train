@@ -43,7 +43,7 @@ const WEAKEN_TOKENS = [
 const KEY_PATTERNS = [/ghp_/, /github_pat_/, /sk-[A-Za-z0-9_-]{20,}/, /AKIA/, /-----BEGIN/];
 const TEST_DIRS = new Set(['test', 'tests', '__tests__', '__test__']);
 
-function isTestFile(path: string): boolean {
+export function isTestFile(path: string): boolean {
   const parts = path.replace(/\\/g, '/').split('/');
   const base = (parts.pop() ?? '').toLowerCase();
   if (parts.some((part) => TEST_DIRS.has(part.toLowerCase()))) return true;

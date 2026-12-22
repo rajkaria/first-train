@@ -1,0 +1,16 @@
+{
+  "task": "13-tidy",
+  "model": "deepseek-flash",
+  "exit": 1,
+  "startedAt": "2026-12-22T11:44:04.541Z",
+  "seconds": 204,
+  "usd": 0.033394,
+  "inputTokens": 1916612,
+  "outputTokens": 32576,
+  "tools": {
+    "calls": 36,
+    "successes": 33,
+    "errors": 3,
+    "denials": 0
+  }
+}

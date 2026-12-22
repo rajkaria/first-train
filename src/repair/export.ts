@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, lstat, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
@@ -98,11 +97,31 @@ async function treeEntries(repo: Repo, tree: string): Promise<Map<string, TreeEn
   return entries;
 }
 
-function blobOid(bytes: Buffer): string {
-  return createHash('sha1')
-    .update(`blob ${bytes.length}\0`)
-    .update(bytes)
-    .digest('hex');
+async function blobOids(
+  repo: Repo,
+  dir: string,
+  files: readonly DiskFile[],
+): Promise<Map<string, string>> {
+  const oids = new Map<string, string>();
+  const onDisk = files.map((file) => ({ path: join(dir, file.path), file }));
+  const plain = onDisk.filter((item) => !item.file.path.includes('\n'));
+  if (plain.length > 0) {
+    const input = `${plain.map((item) => item.path).join('\n')}\n`;
+    const result = await repo.git(['hash-object', '--no-filters', '--stdin-paths'], { input });
+    const lines = result.stdout.split('\n').filter((line) => line !== '');
+    if (lines.length !== plain.length) {
+      throw new Error(`git hash-object returned ${lines.length} ids for ${plain.length} files`);
+    }
+    plain.forEach((item, index) => oids.set(item.file.path, lines[index]!));
+  }
+  for (const item of onDisk) {
+    if (!item.file.path.includes('\n')) continue;
+    const result = await repo.git(['hash-object', '--no-filters', '--stdin'], {
+      input: item.file.bytes,
+    });
+    oids.set(item.file.path, result.stdout.trim());
+  }
+  return oids;
 }
 
 function decodeText(bytes: Buffer): string | null {
@@ -161,6 +180,10 @@ export async function readBack(repo: Repo, tree: string, dir: string): Promise<R
   const changed: { path: string; text: string }[] = [];
   const added: string[] = [];
   const seen = new Set<string>();
+  const toHash = walked.files.filter(
+    (file) => !isRemovedPath(file.path) && entries.has(file.path),
+  );
+  const oids = await blobOids(repo, resolve(dir), toHash);
 
   for (const file of walked.files) {
     seen.add(file.path);
@@ -169,7 +192,7 @@ export async function readBack(repo: Repo, tree: string, dir: string): Promise<R
       continue;
     }
     const entry = entries.get(file.path);
-    if (entry !== undefined && entry.oid === blobOid(file.bytes)) continue;
+    if (entry !== undefined && entry.oid === oids.get(file.path)) continue;
     const text = file.bytes.length > MAX_TEXT_BYTES ? null : decodeText(file.bytes);
     if (text === null) {
       odd.add(file.path);

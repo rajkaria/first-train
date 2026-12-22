@@ -1,19 +1,17 @@
 import { rm, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { openClash, readBlob } from '../src/repair/clash.js';
-import { makeRepo, type TestRepo } from './helpers/repo.js';
+import { commitOnBranch, tempSetup, type TestRepo } from './helpers/repo.js';
 
-const cleanups: Array<() => Promise<void>> = [];
+const { repo } = tempSetup();
 
-afterEach(async () => {
-  await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()));
-});
-
-async function repo(): Promise<TestRepo> {
-  const t = await makeRepo();
-  cleanups.push(t.cleanup);
-  return t;
+function openPair(t: TestRepo, base: string, a: string, b: string) {
+  return openClash(t.repo, {
+    baseSha: base,
+    a: { number: 1, title: 'A', sha: a },
+    b: { number: 2, title: 'B', sha: b },
+  });
 }
 
 describe('openClash', () => {
@@ -21,22 +19,10 @@ describe('openClash', () => {
     const t = await repo();
     await t.write('f.txt', 'base\n');
     const base = await t.commitAll('base');
-    await t.branch('a');
-    await t.branch('b');
+    const a = await commitOnBranch(t, base, 'a', { 'f.txt': 'from a\n' }, null, 'a');
+    const b = await commitOnBranch(t, base, 'b', { 'f.txt': 'from b\n' }, null, 'b');
 
-    await t.checkout('a');
-    await t.write('f.txt', 'from a\n');
-    const a = await t.commitAll('a');
-
-    await t.checkout('b');
-    await t.write('f.txt', 'from b\n');
-    const b = await t.commitAll('b');
-
-    const clash = await openClash(t.repo, {
-      baseSha: base,
-      a: { number: 1, title: 'A', sha: a },
-      b: { number: 2, title: 'B', sha: b },
-    });
+    const clash = await openPair(t, base, a, b);
 
     expect(clash.clashing).toEqual([{ path: 'f.txt', kind: 'content', mode: '100644' }]);
     expect(clash.allowed).toContain('f.txt');
@@ -52,22 +38,10 @@ describe('openClash', () => {
     const t = await repo();
     await t.write('gone.txt', 'base\n');
     const base = await t.commitAll('base');
-    await t.branch('a');
-    await t.branch('b');
+    const a = await commitOnBranch(t, base, 'a', null, ['gone.txt'], 'a');
+    const b = await commitOnBranch(t, base, 'b', { 'gone.txt': 'edited\n' }, null, 'b');
 
-    await t.checkout('a');
-    await t.repo.git(['rm', '--quiet', 'gone.txt']);
-    const a = await t.commitAll('a');
-
-    await t.checkout('b');
-    await t.write('gone.txt', 'edited\n');
-    const b = await t.commitAll('b');
-
-    const clash = await openClash(t.repo, {
-      baseSha: base,
-      a: { number: 1, title: 'A', sha: a },
-      b: { number: 2, title: 'B', sha: b },
-    });
+    const clash = await openPair(t, base, a, b);
     expect(clash.clashing.map((file) => file.path)).toEqual(['gone.txt']);
     expect(clash.clashing[0]!.kind).toBe('other');
   });
@@ -76,22 +50,10 @@ describe('openClash', () => {
     const t = await repo();
     await t.write('base.txt', 'base\n');
     const base = await t.commitAll('base');
-    await t.branch('a');
-    await t.branch('b');
+    const a = await commitOnBranch(t, base, 'a', { 'new.txt': 'from a\n' }, null, 'a');
+    const b = await commitOnBranch(t, base, 'b', { 'new.txt': 'from b\n' }, null, 'b');
 
-    await t.checkout('a');
-    await t.write('new.txt', 'from a\n');
-    const a = await t.commitAll('a');
-
-    await t.checkout('b');
-    await t.write('new.txt', 'from b\n');
-    const b = await t.commitAll('b');
-
-    const clash = await openClash(t.repo, {
-      baseSha: base,
-      a: { number: 1, title: 'A', sha: a },
-      b: { number: 2, title: 'B', sha: b },
-    });
+    const clash = await openPair(t, base, a, b);
     expect(clash.clashing[0]).toMatchObject({ path: 'new.txt', kind: 'content' });
   });
 
@@ -99,23 +61,14 @@ describe('openClash', () => {
     const t = await repo();
     await t.write('f.txt', 'base\n');
     const base = await t.commitAll('base');
-    await t.branch('a');
-    await t.branch('b');
-
-    await t.checkout('a');
+    await t.checkout('main');
+    await t.repo.git(['checkout', '--quiet', '-b', 'a', base]);
     await rm(join(t.dir, 'f.txt'));
     await symlink('elsewhere', join(t.dir, 'f.txt'));
     const a = await t.commitAll('a');
+    const b = await commitOnBranch(t, base, 'b', { 'f.txt': 'edited\n' }, null, 'b');
 
-    await t.checkout('b');
-    await t.write('f.txt', 'edited\n');
-    const b = await t.commitAll('b');
-
-    const clash = await openClash(t.repo, {
-      baseSha: base,
-      a: { number: 1, title: 'A', sha: a },
-      b: { number: 2, title: 'B', sha: b },
-    });
+    const clash = await openPair(t, base, a, b);
     expect(clash.clashing[0]).toMatchObject({ path: 'f.txt', kind: 'other' });
   });
 });
