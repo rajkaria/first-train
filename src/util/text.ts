@@ -151,3 +151,14 @@ export function replaceSideNames(text: string, a: string, b: string): string {
   out = out.replace(/\b(?:PR|pull request)\s+(A|B)\b/gi, (_match: string, side: string) => name(side));
   return out;
 }
+
+export function escapeMarkdown(text: string): string {
+  const escaped = text
+    .replace(/\\/g, '\\\\')
+    .replace(/([`*_[\]<>|@~])/g, '\\$1');
+  const lines = escaped.split('\n').map((line) => {
+    const withDigits = line.replace(/#(?=\d)/g, '\\#');
+    return withDigits.startsWith('#') ? `\\${withDigits}` : withDigits;
+  });
+  return lines.join('\n').replace(/\]\(/g, ']\\(');
+}

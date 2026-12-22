@@ -121,6 +121,7 @@ function addLeftOut(
   reason: string,
   seq: number,
   titles: Map<string, string>,
+  issues: string[] = [],
 ): void {
   if (id === '') return;
   const numbers = idNumbers(id);
@@ -131,11 +132,11 @@ function addLeftOut(
   for (const number of numbers) {
     const key = String(number);
     if (!map.has(key)) {
-      map.set(key, { id: key, numbers: [number], title: titles.get(key) || title, reason, seq });
+      map.set(key, { id: key, numbers: [number], title: titles.get(key) || title, reason, issues, seq });
     }
   }
   if (numbers.length === 0) {
-    map.set(id, { id, numbers: [], title: titles.get(id) || '', reason, seq });
+    map.set(id, { id, numbers: [], title: titles.get(id) || '', reason, issues, seq });
   }
 }
 
@@ -148,13 +149,15 @@ export function readLeftOut(
   for (const entry of entries) {
     if (entry.kind === 'train.dropped') {
       const id = carId(entry.id !== undefined ? entry.id : entry.car);
-      addLeftOut(map, id, whyText(entry.why), entry.seq, titles);
+      const why = obj(entry.why);
+      addLeftOut(map, id, whyText(entry.why), entry.seq, titles, why === null ? [] : strings(why.issues));
     }
     if (entry.kind === 'round.done') {
       for (const item of arr(entry.dropped)) {
         const record = obj(item) ?? {};
         const id = carId(record.id !== undefined ? record.id : record.car);
-        addLeftOut(map, id, whyText(record.why ?? record.reason), entry.seq, titles);
+        const why = obj(record.why);
+        addLeftOut(map, id, whyText(record.why ?? record.reason), entry.seq, titles, why === null ? [] : strings(why.issues));
       }
       for (const item of arr(entry.needsPerson)) {
         const record = obj(item) ?? {};

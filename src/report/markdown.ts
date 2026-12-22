@@ -1,4 +1,5 @@
 import type { Facts } from './facts.js';
+import { headlineSentence } from './sentences.js';
 import type { CrossTableFact } from './facts-types.js';
 import { escapeMd, formatUsd, plural } from './format.js';
 import {
@@ -28,9 +29,10 @@ function idTitle(id: string, title: string): string {
 }
 
 function opening(facts: Facts, words: MarkdownWords): string[] {
-  const out = [`# ${md(words.headline)}`, '', md(words.text), ''];
-  const stated = `${words.headline} ${words.text}`;
-  if (facts.running && !stated.includes('still running')) out.push('This run is still running.', '');
+  const headline = headlineSentence(facts);
+  const out = [`# ${md(headline)}`, '', md(words.text), ''];
+  const stated = `${headline} ${words.text}`;
+  if (facts.running && !stated.includes('This run is still running.')) out.push('This run is still running.', '');
   if (facts.empty && !stated.includes('Nothing was ready to leave')) out.push('Nothing was ready to leave.', '');
   return out;
 }

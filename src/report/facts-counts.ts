@@ -1,5 +1,5 @@
 import type { Entry } from '../ledger/ledger.js';
-import { arr, idNumbers, num, obj, roundUsd, str } from './facts-helpers.js';
+import { arr, idNumbers, num, obj, roundUsd, str, strings } from './facts-helpers.js';
 import type { ClashFact, ErrorFact, Facts, GapFact, RefusedFact, RepairFact, RoleSpend } from './facts-types.js';
 
 export function readRefused(entries: readonly Entry[]): RefusedFact[] {
@@ -184,7 +184,14 @@ export function readWords(entries: readonly Entry[]): Facts['words'] {
   let found: Entry | null = null;
   for (const entry of entries) if (entry.kind === 'report.words') found = entry;
   if (found === null) return null;
-  return { headline: str(found.headline), text: str(found.text), from: str(found.from) || 'template' };
+  return {
+    headline: str(found.headline),
+    text: str(found.text),
+    from: str(found.from) || 'template',
+    ids: strings(found.ids),
+    hash: str(found.hash),
+    why: str(found.why),
+  };
 }
 
 export function markRepaired(clashes: ClashFact[], repairs: readonly RepairFact[]): void {

@@ -287,57 +287,44 @@ describe('agents', () => {
     expect(() => read.execute({ side: 'a', file: '../secret' }, {} as never)).toThrow();
   });
 
-  it('accepts a good conductor answer and refuses an invented number', async () => {
+  it('accepts a good conductor choice and keeps why in the ledger', async () => {
+    const sentences = [
+      { id: 'ready-train', text: '12 pull requests can land now.' },
+      { id: 'decide', text: '4 pairs need your decision.' },
+      { id: 'repaired', text: 'Tirion repaired 1 clash: 1740 and 1837.' },
+      { id: 'gate', text: 'SonarQube kept 1829 out: 425 of its 732 new lines are copies.' },
+    ];
     const good = queueRun([
-      { text: '{"headline":"Three cars on the night train","text":"Three cars are ready for the morning."}' },
+      { text: '{"ids":["decide","repaired"],"why":"The decisions can unlock the most."}' },
     ]);
     const first = await makeDeps(good.run);
-    const announced = await announce(first.deps, { cars: 3, base: 'main' });
+    const announced = await announce(first.deps, sentences);
     expect(announced.from).toBe('agent');
-    expect(announced.headline).toContain('Three');
-
-    const bad = queueRun([
-      { text: '{"headline":"Four cars roll in","text":"Four cars are ready."}' },
-      { text: '{"headline":"Four cars roll in","text":"Four cars are ready."}' },
-    ]);
-    const second = await makeDeps(bad.run);
-    const fallback = await announce(second.deps, { cars: 3, base: 'main' });
-    expect(fallback.from).toBe('template');
-    expect(fallback.text).toContain('cars is 3');
-    expect(fallback.headline).not.toMatch(/[!@#]/);
-    expect(bad.requests).toHaveLength(2);
+    expect(announced.ids).toEqual(['decide', 'repaired']);
+    expect(announced.why).toBe('The decisions can unlock the most.');
+    expect(good.requests[0]?.instructions).toContain('You decide what a tired maintainer reads first.');
+    const asked = first.ledger.entries().find((entry) => entry.kind === 'agent.asked')!;
+    expect(String(asked.answer)).toContain('The decisions can unlock the most.');
   });
 
-  it('writes a plain sentence headline and refuses title case with counts in a row', async () => {
-    const good = queueRun([
-      { text: '{"headline":"59 pull requests can land now.","text":"The train is ready for the queue."}' },
-    ]);
-    const first = await makeDeps(good.run);
-    const announced = await announce(first.deps, { ready: 59, open: 148, onBoard: 0 });
-    expect(announced.from).toBe('agent');
-    expect(announced.headline).toBe('59 pull requests can land now.');
-    expect(good.requests[0]?.instructions).toContain('Good headline examples:');
-    expect(good.requests[0]?.instructions).toContain('Three pull requests can land now.');
-    expect(good.requests[0]?.instructions).toContain('One pull request can land now after the repair.');
-    expect(good.requests[0]?.instructions).toContain('Nothing can land yet because the checks did not finish.');
-
-    const badReply =
-      '{"headline":"Night Train Announces 59 Ready, 148 Open, and 0 on Board","text":"The night had a train."}';
-    const bad = queueRun([{ text: badReply }, { text: badReply }]);
-    const second = await makeDeps(bad.run);
-    const fallback = await announce(second.deps, { ready: 59, open: 148, onBoard: 0 });
-    expect(fallback.from).toBe('template');
-    expect(bad.requests).toHaveLength(2);
-  });
-
-  it('refuses exclamation marks and links in the conductor text', async () => {
-    const { run } = queueRun([
-      { text: '{"headline":"All aboard","text":"All aboard!"}' },
-      { text: '{"headline":"All aboard","text":"See https://example.com for details."}' },
-    ]);
-    const { deps } = await makeDeps(run);
-    const result = await announce(deps, { cars: 3 });
-    expect(result.from).toBe('template');
+  it('refuses unknown ids and more than three, then picks decide, repaired, gate', async () => {
+    const sentences = [
+      { id: 'ready-train', text: '12 pull requests can land now.' },
+      { id: 'gate', text: 'SonarQube kept 1829 out: 425 of its 732 new lines are copies.' },
+      { id: 'repaired', text: 'Tirion repaired 1 clash: 1740 and 1837.' },
+      { id: 'decide', text: '4 pairs need your decision.' },
+    ];
+    for (const reply of [
+      '{"ids":["invented"],"why":"Unknown."}',
+      '{"ids":["decide","repaired","gate","ready-train"],"why":"Too many."}',
+    ]) {
+      const bad = queueRun([{ text: reply }, { text: reply }]);
+      const deps = await makeDeps(bad.run);
+      const fallback = await announce(deps.deps, sentences);
+      expect(fallback.from).toBe('template');
+      expect(fallback.ids).toEqual(['decide', 'repaired', 'gate']);
+      expect(bad.requests).toHaveLength(2);
+    }
   });
 
   it('returns a problem instead of throwing when the run times out', async () => {
@@ -345,10 +332,14 @@ describe('agents', () => {
     try {
       const run: RunModel = () => new Promise(() => undefined);
       const { deps, ledger } = await makeDeps(run);
-      const pending = announce(deps, { cars: 3 });
+      const pending = announce(deps, [
+        { id: 'decide', text: '4 pairs need your decision.' },
+        { id: 'repaired', text: 'Tirion repaired 1 clash: 1740 and 1837.' },
+      ]);
       await vi.advanceTimersByTimeAsync(90_000);
       const result = await pending;
       expect(result.from).toBe('template');
+      expect(result.ids).toEqual(['decide', 'repaired']);
       const asked = ledger.entries().find((entry) => entry.kind === 'agent.asked')!;
       expect(String(asked.problem)).toContain('90 seconds');
     } finally {

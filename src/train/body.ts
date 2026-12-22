@@ -1,10 +1,16 @@
-import { quietForGitHub, shorten } from '../util/text.js';
+import { escapeMarkdown, quietForGitHub, shorten } from '../util/text.js';
 import type { Car, Coupled } from './couple.js';
 
 export interface RepairSummary {
   id: string;
   files: string[];
   summary: string;
+}
+
+export interface DroppedSummary {
+  id: string;
+  title: string;
+  reason: string;
 }
 
 export interface PairBodyInput {
@@ -21,10 +27,6 @@ function escapeHtml(text: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
-}
-
-function escapeMarkdown(text: string): string {
-  return text.replace(/([\\`*_{}[\]()#+\-.!|>~])/g, '\\$1');
 }
 
 function cleanText(text: string, max: number): string {
@@ -52,6 +54,7 @@ export function trainBody(input: {
   cars: Car[];
   bumped: Coupled['bumped'];
   joined?: Coupled['joined'];
+  dropped?: readonly DroppedSummary[];
   baseSha: string;
   repairs: RepairSummary[];
   needsPerson: { id: string; reason: string }[];
@@ -95,19 +98,29 @@ export function trainBody(input: {
     lines.push('');
   }
 
+  const dropped = input.dropped ?? [];
   lines.push('### Left out');
   lines.push('');
-  if (input.bumped.length === 0 && input.needsPerson.length === 0) {
+  if (input.bumped.length === 0 && input.needsPerson.length === 0 && dropped.length === 0) {
     lines.push('Nothing was left out.');
   }
+  const listed = new Set<string>();
   for (const item of input.bumped) {
+    listed.add(item.car.id);
     const files = fileList(item.files);
     lines.push(
       `- ${cleanId(item.car.id)}: ${cleanText(item.car.title, 90)}. Clashes in ${files}.`,
     );
   }
   for (const item of input.needsPerson) {
+    listed.add(item.id);
     lines.push(`- ${cleanId(item.id)}: ${cleanText(item.reason, 200)}`);
+  }
+  for (const item of dropped) {
+    if (listed.has(item.id)) continue;
+    listed.add(item.id);
+    const title = item.title === '' ? '' : `${cleanText(item.title, 90)}. `;
+    lines.push(`- ${cleanId(item.id)}: ${title}${cleanText(item.reason, 200)}`);
   }
   lines.push('');
   lines.push(FOOTER);

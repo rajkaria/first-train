@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import type { Config } from '../src/config.js';
+import { readFacts } from '../src/report/facts.js';
+import { renderMarkdown } from '../src/report/markdown.js';
 import type { Context } from '../src/context.js';
 import type { GitHub } from '../src/github/client.js';
 import { createFakeGitHub, type FakeGitHub } from '../src/github/fake.js';
@@ -422,10 +424,19 @@ describe('board', () => {
     const result = await board(h.ctx, boardInput(base, passedChecks(base), [car('1', bad), car('2', good)]));
 
     expect(result.outcome).toBe('ready');
+    expect(result.tries).toBe(2);
     expect(result.cars.map((item) => item.id)).toEqual(['2']);
     expect(result.dropped).toHaveLength(1);
     expect(result.dropped[0]?.car.id).toBe('1');
     expect(result.dropped[0]?.why.kind).toBe('gate');
+    const body = h.fake.state.owned[0]?.pull.body ?? '';
+    expect(body).toContain('### Left out');
+    expect(body).toContain('- 1: Pull request 1. The quality gate failed');
+    const facts = readFacts(h.ctx.ledger.entries(), { queue: REPO, repo: REPO });
+    const markdown = renderMarkdown(facts, { headline: 'headline', text: 'text' });
+    expect(markdown).toContain('## Left out');
+    expect(markdown).toContain('- 1: New bugs');
+    expect(markdown).toContain('Quality gate: 1');
     if (result.dropped[0]?.why.kind === 'gate') {
       expect(result.dropped[0].why.issues.join('\n')).toContain('src/bad.ts:1 MAJOR: Fix the bug');
       expect(result.dropped[0].why.reason).toContain('The quality gate failed');

@@ -5,7 +5,7 @@ import { crowdKey, gateKey, openMemory, pairKey } from '../crew/memory.js';
 import { resolveSha } from '../git/repo.js';
 import { duplicationLimit, gateBlameIssues, type GateIssue } from '../sonar/gate.js';
 import { blameCars } from './blame.js';
-import { trainBody, type RepairSummary } from './body.js';
+import { trainBody, type DroppedSummary, type RepairSummary } from './body.js';
 import type { CommitChecks } from './checks.js';
 import { couple, trainBranch, type Car, type Coupled } from './couple.js';
 import { locate, type Evidence, type Located } from './locate.js';
@@ -195,11 +195,37 @@ async function markReady(state: State, proof: Proof, cars: readonly Car[]): Prom
   });
 }
 
+function droppedReason(why: DroppedWhy): string {
+  if (why.kind === 'gate') return why.reason;
+  if (why.kind === 'stale') {
+    const which = why.failures.length > 0 ? `: ${why.failures.join(', ')}` : '';
+    return `It fails on its own on this base${which}.`;
+  }
+  if (why.kind === 'hidden-pair') {
+    const which = why.failures.length > 0 ? `: ${why.failures.join(', ')}` : '';
+    return `It clashes with ${why.with} when the checks run${which}.`;
+  }
+  if (why.kind === 'crowd') {
+    const which = why.failures.length > 0 ? `: ${why.failures.join(', ')}` : '';
+    return `It fails with ${why.with.join(', ')} when the checks run${which}.`;
+  }
+  return why.files.length > 0 ? `It clashes with the train in ${why.files.join(', ')}.` : 'It clashes with the train.';
+}
+
+function droppedSummaries(state: State): DroppedSummary[] {
+  return state.dropped.map((item) => ({
+    id: item.car.id,
+    title: item.car.title,
+    reason: droppedReason(item.why),
+  }));
+}
+
 function bodyFor(state: State, cars: readonly Car[]): string {
   return trainBody({
     cars: [...cars],
     bumped: state.bumped,
     joined: state.joined,
+    dropped: droppedSummaries(state),
     baseSha: state.baseSha,
     repairs: state.input.repairs,
     needsPerson: state.input.needsPerson,

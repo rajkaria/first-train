@@ -44,6 +44,46 @@ describe('trainBody', () => {
     expect(body).toContain('docs/NOTES.md');
   });
 
+
+  it('escapes only what GitHub Markdown needs and keeps hostile titles harmless', () => {
+    const body = trainBody({
+      cars: [
+        {
+          id: '1800',
+          numbers: [1800],
+          title: 'feat(i18n) - a + b. [x](javascript:1) <b> @name #12 `c` ~ |',
+          sha: 'd'.repeat(40),
+        },
+      ],
+      bumped: [],
+      baseSha: 'c'.repeat(40),
+      repairs: [],
+      needsPerson: [],
+    });
+    expect(body).toContain('feat(i18n) - a + b.');
+    expect(body).not.toContain('feat\\(i18n\\)');
+    expect(body).not.toContain('](javascript:');
+    expect(body).not.toContain('<b>');
+    expect(body).not.toContain('@name');
+    expect(body).not.toContain('#12');
+    expect(body).toContain('\\`c\\`');
+    expect(body).toContain('\\~');
+    expect(body).toContain('\\|');
+  });
+
+  it('lists dropped cars under Left out with their reasons', () => {
+    const body = trainBody({
+      cars: [car],
+      bumped: [],
+      dropped: [{ id: '1829', title: 'Gate car', reason: 'The quality gate failed: 425 of its 732 new lines are copies.' }],
+      baseSha: 'c'.repeat(40),
+      repairs: [],
+      needsPerson: [],
+    });
+    expect(body).toContain('### Left out');
+    expect(body).toContain('- 1829: Gate car. The quality gate failed');
+  });
+
   it('shortens a long title', () => {
     const long = 'x'.repeat(200);
     const body = trainBody({

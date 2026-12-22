@@ -3,11 +3,12 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadConfig, type Config } from '../config.js';
 import { openLedger, readLedger, type Entry } from '../ledger/ledger.js';
-import { usableWords } from '../report/format.js';
+import { usableWords, type ReportWords } from '../report/format.js';
 import { readFacts } from '../report/facts.js';
 import { renderHtml } from '../report/html.js';
 import { renderMarkdown } from '../report/markdown.js';
 import { ensureWords } from '../report/write.js';
+import { sentencesHash, trueSentences } from '../report/sentences.js';
 import { run } from '../util/run.js';
 import { UsageError } from './scan.js';
 
@@ -182,8 +183,9 @@ export async function runReportCommand(args: readonly string[], io: ReportComman
 
   const modelKeys = keysFromEnv(env, config);
   const facts = readFacts(entries, { queue: config.queue, repo: config.repo });
-  let words = facts.words;
-  if (!usableWords(words)) {
+  const hash = sentencesHash(trueSentences(facts));
+  let words: ReportWords | null = facts.words;
+  if (words === null || !usableWords(words) || words.hash !== hash) {
     let ledger;
     try {
       ledger = openLedger(ledgerFile, runId);
@@ -198,7 +200,7 @@ export async function runReportCommand(args: readonly string[], io: ReportComman
       }
     }
   }
-  if (!usableWords(words)) {
+  if (words === null || !usableWords(words) || words.hash !== hash) {
     const { defaultWords } = await import('../report/format.js');
     words = defaultWords(facts);
   }

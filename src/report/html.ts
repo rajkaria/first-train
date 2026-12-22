@@ -1,4 +1,5 @@
 import type { Facts } from './facts.js';
+import { headlineSentence } from './sentences.js';
 import type { CrossTableFact } from './facts-types.js';
 import { escapeHtml, formatUsd, plural, safeHref } from './format.js';
 import { CSS } from './html-css.js';
@@ -46,8 +47,9 @@ function pullLinkText(facts: Facts, id: string, title: string): string {
 
 function headerSection(facts: Facts, words: HtmlWords): string {
   const notes: string[] = [];
-  const stated = `${words.headline} ${words.text}`;
-  if (facts.running && !stated.includes('still running')) notes.push('<p class="lede">This run is still running.</p>');
+  const headline = headlineSentence(facts);
+  const stated = `${headline} ${words.text}`;
+  if (facts.running && !stated.includes('This run is still running.')) notes.push('<p class="lede">This run is still running.</p>');
   if (facts.empty && !stated.includes('Nothing was ready to leave')) notes.push('<p class="lede">Nothing was ready to leave.</p>');
   const step = nextStep(facts);
   let next = `<div class="next none"><p>${h(step.text)}</p></div>`;
@@ -60,7 +62,7 @@ function headerSection(facts: Facts, words: HtmlWords): string {
     const branch = parts === '' ? '' : `<p class="branch">${parts}.</p>`;
     next = `<div class="next">${button}${branch}</div>`;
   }
-  return `<header><p class="kicker">First Train morning report</p><h1>${h(words.headline)}</h1><p class="lede">${h(words.text)}</p>${notes.join('')}${next}</header>`;
+  return `<header><p class="kicker">First Train morning report</p><h1>${h(headline)}</h1><p class="lede">${h(words.text)}</p>${notes.join('')}${next}</header>`;
 }
 
 function carRow(facts: Facts, car: NonNullable<Facts['train']>['cars'][number]): string {
@@ -201,7 +203,7 @@ export function renderHtml(facts: Facts, words: HtmlWords): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>${h(words.headline)}</title>
+<title>${h(headlineSentence(facts))}</title>
 <style>${CSS}</style>
 </head>
 <body><main>${body}</main></body>

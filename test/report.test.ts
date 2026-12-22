@@ -228,7 +228,7 @@ describe('morning report', () => {
     const words = { headline: 'The morning report', text: 'One train is ready to merge.' };
     const md = renderMarkdown(facts, words);
     const html = renderHtml(facts, words);
-    expect(md).toContain('# The morning report');
+    expect(md).toContain('# 3 pull requests can land now.');
     expect(md).toContain('## On the train');
     expect(md).toContain('## You decide');
     expect(md).toContain('## What was repaired');
@@ -579,7 +579,7 @@ describe('morning report', () => {
     };
     expect(await runReportCommand(['run-1', '--runs', join(dir, 'runs')], io)).toBe(0);
     expect(err.join('')).toBe('');
-    expect(out.join('')).toContain('The morning report');
+    expect(out.join('')).toContain('3 pull requests can land now.');
     const md = await readFile(join(runDir, 'report.md'), 'utf8');
     const html = await readFile(join(runDir, 'report.html'), 'utf8');
     expect(md).toContain('## The numbers');

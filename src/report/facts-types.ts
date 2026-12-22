@@ -102,6 +102,7 @@ export interface LeftOutFact {
   numbers: number[];
   title: string;
   reason: string;
+  issues?: string[];
   seq: number;
 }
 
@@ -166,6 +167,6 @@ export interface Facts {
   spend: { total: number; byRole: RoleSpend[] };
   questionsToModels: number;
   errors: ErrorFact[];
-  words: { headline: string; text: string; from: string } | null;
+  words: { headline: string; text: string; from: string; ids?: string[]; hash?: string; why?: string } | null;
   empty: boolean;
 }

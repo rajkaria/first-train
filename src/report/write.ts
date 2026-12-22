@@ -5,7 +5,8 @@ import type { Context } from '../context.js';
 import type { Ledger } from '../ledger/ledger.js';
 import { announce } from '../crew/conductor.js';
 import { readFacts, type Facts } from './facts.js';
-import { conductorFacts, defaultWords, usableWords, type ReportWords } from './format.js';
+import { defaultWords, usableWords, type ReportWords } from './format.js';
+import { fallbackIds, headlineSentence, sentenceText, sentencesHash, trueSentences } from './sentences.js';
 import { renderHtml } from './html.js';
 import { renderMarkdown } from './markdown.js';
 
@@ -49,11 +50,15 @@ export async function ensureWords(input: {
   modelKeys: Record<string, string>;
   allowModel?: boolean;
 }): Promise<ReportWords> {
+  const sentences = trueSentences(input.facts);
+  const hash = sentencesHash(sentences);
   const stored = input.facts.words;
-  if (usableWords(stored)) {
-    return { headline: stored.headline, text: stored.text, from: stored.from };
+  if (usableWords(stored) && stored.hash === hash) {
+    return { ...stored, headline: headlineSentence(input.facts) };
   }
-  let words = defaultWords(input.facts);
+  let ids = fallbackIds(sentences);
+  let why = '';
+  let from: 'agent' | 'template' = 'template';
   const allowed = input.allowModel !== false;
   if (allowed && hasModelKey(input.config, input.modelKeys)) {
     const announced = await announce(
@@ -62,14 +67,32 @@ export async function ensureWords(input: {
         modelKeys: input.modelKeys,
         ledger: input.ledger,
       },
-      conductorFacts(input.facts),
+      sentences,
     );
-    const candidate = { headline: announced.headline, text: announced.text, from: 'agent' };
-    if (announced.from === 'agent' && usableWords(candidate)) {
-      words = { headline: announced.headline, text: announced.text, from: 'agent' };
-    }
+    ids = announced.ids;
+    why = announced.why;
+    from = announced.from;
   }
-  input.ledger.write('report.words', { headline: words.headline, text: words.text, from: words.from });
+  const words: ReportWords = {
+    headline: headlineSentence(input.facts),
+    text: sentenceText(sentences, ids),
+    from,
+    ids,
+    hash,
+    why,
+  };
+  if (!usableWords(words)) {
+    const fallback = defaultWords(input.facts);
+    return fallback;
+  }
+  input.ledger.write('report.words', {
+    headline: words.headline,
+    text: words.text,
+    from: words.from,
+    ids: words.ids,
+    hash: words.hash,
+    why: words.why,
+  });
   return words;
 }
 
