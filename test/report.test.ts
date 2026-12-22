@@ -878,6 +878,69 @@ describe('morning report', () => {
     expect(html).not.toContain('https://github.com/open-circle/valibot/pull/1648');
   });
 
+  it('says when a hidden pair was repaired later or refused', () => {
+    const base = [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', {
+        open: 2,
+        read: 2,
+        ready: [
+          { number: 1648, title: 'Picklist keys', author: 'a' },
+          { number: 1784, title: 'Empty picklist', author: 'b' },
+        ],
+        notReady: [],
+        clashes: [],
+      }),
+      entry(3, '2024-01-01T22:02:00.000Z', 'train.dropped', {
+        id: '1784',
+        why: { kind: 'hidden-pair', with: '1648', failures: ['suite one'] },
+      }),
+      entry(4, '2024-01-01T22:03:00.000Z', 'train.done', {
+        outcome: 'ready',
+        branch: 'first-train/abc123def456',
+        sha: 'trainsha',
+        pull: 12,
+        pullUrl: 'https://github.com/owner/repo/pull/12',
+        ids: ['1648', '1784'],
+        cars: [{ id: '1648+1784', numbers: [1648, 1784], title: 'Picklist / Empty picklist' }],
+      }),
+    ];
+    const repaired = [
+      ...base,
+      entry(5, '2024-01-01T22:04:00.000Z', 'repair.done', {
+        id: '1648+1784',
+        outcome: 'repaired',
+        how: 'tirion',
+        files: ['packages/to-json-schema/src/convertSchema.ts'],
+        proof: { pull: 31, pullUrl: 'https://github.com/owner/repo/pull/31' },
+        attempts: [],
+      }),
+    ];
+    const md = renderMarkdown(readFacts(repaired, { queue: 'owner/repo', repo: 'owner/repo' }), {
+      headline: 'Report',
+      text: 'Text.',
+    });
+    expect(md).toContain(
+      'Tirion repaired it in packages/to-json-schema/src/convertSchema.ts, and all checks and the quality gate pass: pull request 31. Both are on the train.',
+    );
+    const refused = [
+      ...base,
+      entry(5, '2024-01-01T22:04:00.000Z', 'repair.done', {
+        id: '1648+1784',
+        outcome: 'needs-person',
+        how: 'tirion',
+        reason: 'both repair attempts were refused',
+        files: [],
+        attempts: [],
+      }),
+    ];
+    const refusedMd = renderMarkdown(readFacts(refused, { queue: 'owner/repo', repo: 'owner/repo' }), {
+      headline: 'Report',
+      text: 'Text.',
+    });
+    expect(refusedMd).toContain('The repair was refused.');
+  });
+
   it('groups refused findings into one line for each attempt and keeps the last real reason', () => {
     const refusals = [
       { rule: 'markers', file: 'packages/to-json-schema/README.md', detail: 'a' },

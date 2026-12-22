@@ -83,7 +83,7 @@ export function trainBody(input: {
     lines.push('');
     for (const repair of input.repairs) {
       lines.push(`- ${cleanId(repair.id)}: ${cleanText(repair.summary, 200)}`);
-      lines.push(`  Files: ${fileList(repair.files)}`);
+      if (repair.files.length > 0) lines.push(`  Files: ${fileList(repair.files)}`);
     }
     lines.push('');
   }
@@ -138,7 +138,7 @@ export function pairBody(input: PairBodyInput): string {
   );
   lines.push('');
   lines.push(`Repair: ${cleanText(input.summary, 300)}`);
-  lines.push(`Files: ${fileList(input.files)}`);
+  if (input.files.length > 0) lines.push(`Files: ${fileList(input.files)}`);
   lines.push('');
   lines.push(FOOTER);
   lines.push('');

@@ -78,11 +78,11 @@ async function diffFromBase(ctx: Context, baseSha: string, sha: string): Promise
   return stdout;
 }
 
-function commitMessage(clash: ClashCase, who: 'tirion' | 'lists'): string {
+function commitMessage(clash: ClashCase, who: 'tirion' | 'lists', files: readonly string[]): string {
   const subject = `Repair the clash between ${clash.a.number} and ${clash.b.number}`;
-  const files = clash.clashing.map((file) => file.path).join(', ');
   const writer = who === 'tirion' ? 'Tirion wrote this repair.' : 'Code kept both lists.';
-  return `${subject}\n\nFiles: ${files}\n\n${writer}`;
+  if (files.length === 0) return `${subject}\n\n${writer}`;
+  return `${subject}\n\nFiles: ${files.join(', ')}\n\n${writer}`;
 }
 
 function pairTitle(clash: ClashCase): string {
@@ -150,14 +150,14 @@ interface Accepted {
   proof: Proof | null;
   car: Car | null;
   feedback: string;
+  files: string[];
   gateBlame?: number;
   gateBlameFails?: boolean;
 }
 
-async function repairedFiles(ctx: Context, clash: ClashCase, tree: string): Promise<string[]> {
+async function changedFiles(ctx: Context, clash: ClashCase, tree: string): Promise<string[]> {
   const { stdout } = await ctx.git.git(['diff', '--name-only', '-z', '--no-renames', clash.tree, tree]);
-  const changed = stdout.split('\0').filter((path) => path !== '');
-  return [...new Set([...changed, ...clash.clashing.map((file) => file.path)])];
+  return stdout.split('\0').filter((path) => path !== '');
 }
 
 async function issuesForGate(ctx: Context, pull: number): Promise<GateIssue[]> {
@@ -225,7 +225,7 @@ async function blameFailingCar(
   return { pull, reason };
 }
 
-function refused(proof: Proof, feedback: string): Accepted {
+function refused(proof: Proof, feedback: string, files: string[]): Accepted {
   return {
     outcome: 'refused',
     retryable: false,
@@ -233,6 +233,7 @@ function refused(proof: Proof, feedback: string): Accepted {
     proof,
     car: null,
     feedback,
+    files,
   };
 }
 
@@ -240,16 +241,15 @@ async function gateOnlyRefusal(
   ctx: Context,
   id: string,
   clash: ClashCase,
-  tree: string,
+  files: string[],
   proof: Proof,
 ): Promise<Accepted> {
   const gate = proof.gate!;
   const issues = await issuesForGate(ctx, proof.pull);
-  const changed = await repairedFiles(ctx, clash, tree);
   const active = issues.filter(hasCopiedLines);
-  const inRepaired = active.filter((issue) => changed.includes(issue.file));
+  const inRepaired = active.filter((issue) => files.includes(issue.file));
   if (active.length === 0 || inRepaired.length > 0) {
-    return refused(proof, gateFeedback(gate, inRepaired.length > 0 ? inRepaired : active));
+    return refused(proof, gateFeedback(gate, inRepaired.length > 0 ? inRepaired : active), files);
   }
   const blamed = await blameFailingCar(ctx, id, clash, gate, issues);
   if (blamed === null) {
@@ -260,6 +260,7 @@ async function gateOnlyRefusal(
       proof,
       car: null,
       feedback: '',
+      files,
     };
   }
   return {
@@ -269,6 +270,7 @@ async function gateOnlyRefusal(
     proof,
     car: null,
     feedback: '',
+    files,
     gateBlame: blamed.pull,
     gateBlameFails: true,
   };
@@ -296,9 +298,9 @@ async function acceptAndProve(
   how: 'tirion' | 'lists',
 ): Promise<Accepted> {
   const date = await committerDate(ctx, clash.baseSha);
-  const sha = await commitMerge(ctx.git, tree, [clash.mergedA, clash.b.sha], commitMessage(clash, how), date);
+  const files = await changedFiles(ctx, clash, tree);
+  const sha = await commitMerge(ctx.git, tree, [clash.mergedA, clash.b.sha], commitMessage(clash, how, files), date);
   const branch = pairBranch(clash.baseSha, [clash.a.sha, clash.b.sha, tree]);
-  const files = clash.clashing.map((file) => file.path);
   const summary = how === 'lists' ? 'Code kept both lists.' : 'Tirion wrote this repair.';
 
   let proof: Proof;
@@ -320,6 +322,7 @@ async function acceptAndProve(
         proof: null,
         car: null,
         feedback: '',
+        files,
       };
     }
     throw error;
@@ -327,20 +330,20 @@ async function acceptAndProve(
 
   if (proof.ok) {
     const car: Car = { id, numbers: [clash.a.number, clash.b.number], title: pairTitle(clash), sha: proof.sha };
-    return { outcome: 'repaired', retryable: false, reason: '', proof, car, feedback: '' };
+    return { outcome: 'repaired', retryable: false, reason: '', proof, car, feedback: '', files };
   }
 
   if (!proof.checks.finished) {
-    return { outcome: 'failed', retryable: false, reason: 'the checks did not finish', proof, car: null, feedback: '' };
+    return { outcome: 'failed', retryable: false, reason: 'the checks did not finish', proof, car: null, feedback: '', files };
   }
 
   if (proof.verdict.ok && gateNoAnswer(proof.gate)) {
-    return { outcome: 'failed', retryable: true, reason: SONAR_NO_ANSWER, proof, car: null, feedback: '' };
+    return { outcome: 'failed', retryable: true, reason: SONAR_NO_ANSWER, proof, car: null, feedback: '', files };
   }
 
   const gateFailed = proof.gate !== null && !proof.gate.passed;
   if (proof.verdict.ok && gateFailed) {
-    return gateOnlyRefusal(ctx, id, clash, tree, proof);
+    return gateOnlyRefusal(ctx, id, clash, files, proof);
   }
   const tests = proof.verdict.newFailures.map((failure) =>
     failure.test === null ? `check ${failure.check}` : failure.test,
@@ -349,7 +352,7 @@ async function acceptAndProve(
   const feedback = [gateFailed ? proof.gate!.reason : '', ...lines.slice(0, 20)]
     .filter((line) => line !== '')
     .join('\n');
-  return refused(proof, feedback);
+  return refused(proof, feedback, files);
 }
 
 interface RunInput {
@@ -431,9 +434,11 @@ async function runTirionAttempts(
   const attempts: AttemptFacts[] = [];
   let usd = 0;
   let lastTree: string | null = null;
+  let lastFiles = files;
   let lastRefusal = '';
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     const step = await mendAttempt(ctx, id, clash, listMerged, attempt, input.failures);
+    lastFiles = step.files;
     usd += step.usd;
     attempts.push({
       attempt,
@@ -456,10 +461,10 @@ async function runTirionAttempts(
     });
 
     if (step.outcome === 'needs-person') {
-      return result(id, 'needs-person', step.reason, how, files, null, null, attempts, usd);
+      return result(id, 'needs-person', step.reason, how, lastFiles, null, null, attempts, usd);
     }
     if (step.outcome === 'failed') {
-      return result(id, 'failed', step.reason, how, files, null, null, attempts, usd, step.retryable);
+      return result(id, 'failed', step.reason, how, lastFiles, null, null, attempts, usd, step.retryable);
     }
     if (step.outcome === 'accepted' && step.tree !== null) {
       if (lastTree !== null && step.tree === lastTree) {
@@ -468,7 +473,7 @@ async function runTirionAttempts(
           'needs-person',
           lastRefusal || 'the second attempt made the same tree as the first',
           how,
-          files,
+          lastFiles,
           null,
           null,
           attempts,
@@ -476,14 +481,15 @@ async function runTirionAttempts(
         );
       }
       const accepted = await acceptAndProve(ctx, id, clash, step.tree, input.baseChecks, 'tirion');
+      lastFiles = accepted.files;
       if (accepted.outcome === 'repaired') {
-        return result(id, 'repaired', '', how, files, accepted.car, accepted.proof, attempts, usd);
+        return result(id, 'repaired', '', how, accepted.files, accepted.car, accepted.proof, attempts, usd);
       }
       if (accepted.outcome === 'failed') {
-        return result(id, 'failed', accepted.reason, how, files, null, accepted.proof, attempts, usd, accepted.retryable);
+        return result(id, 'failed', accepted.reason, how, accepted.files, null, accepted.proof, attempts, usd, accepted.retryable);
       }
       if (accepted.outcome === 'needs-person') {
-        const outcome = result(id, 'needs-person', accepted.reason, how, files, null, accepted.proof, attempts, usd);
+        const outcome = result(id, 'needs-person', accepted.reason, how, accepted.files, null, accepted.proof, attempts, usd);
         if (accepted.gateBlame !== undefined) outcome.gateBlame = accepted.gateBlame;
         if (accepted.gateBlameFails !== undefined) outcome.gateBlameFails = accepted.gateBlameFails;
         return outcome;
@@ -501,7 +507,7 @@ async function runTirionAttempts(
     }
     await logRefused(ctx, id, attempt, step.inspection.findings, commits);
   }
-  return result(id, 'needs-person', 'both repair attempts were refused', how, files, null, null, attempts, usd);
+  return result(id, 'needs-person', 'both repair attempts were refused', how, lastFiles, null, null, attempts, usd);
 }
 
 async function run(ctx: Context, input: RunInput, commits: string): Promise<PairResult> {
@@ -767,15 +773,15 @@ async function listOnly(
     const tree = await writeTree(ctx.git, clash.tree, back.changed);
     const accepted = await acceptAndProve(ctx, id, clash, tree, baseChecks, 'lists');
     if (accepted.outcome === 'repaired') {
-      return result(id, 'repaired', '', 'lists', files, accepted.car, accepted.proof, attempts, usd);
+      return result(id, 'repaired', '', 'lists', accepted.files, accepted.car, accepted.proof, attempts, usd);
     }
     if (accepted.outcome === 'needs-person') {
-      const outcome = result(id, 'needs-person', accepted.reason, 'lists', files, null, accepted.proof, attempts, usd);
+      const outcome = result(id, 'needs-person', accepted.reason, 'lists', accepted.files, null, accepted.proof, attempts, usd);
       if (accepted.gateBlame !== undefined) outcome.gateBlame = accepted.gateBlame;
       if (accepted.gateBlameFails !== undefined) outcome.gateBlameFails = accepted.gateBlameFails;
       return outcome;
     }
-    return result(id, 'failed', accepted.reason, 'lists', files, null, accepted.proof, attempts, usd, accepted.retryable);
+    return result(id, 'failed', accepted.reason, 'lists', accepted.files, null, accepted.proof, attempts, usd, accepted.retryable);
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }

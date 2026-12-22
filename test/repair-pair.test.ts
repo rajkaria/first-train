@@ -696,10 +696,15 @@ describe('repairPair', () => {
     });
     expect(result.outcome).toBe('repaired');
     expect(result.how).toBe('tirion');
+    expect(result.files).toEqual(['a.txt']);
     expect(result.attempts[0]?.findings[0]?.rule).toBe('nothing-changed');
     expect(mender.calls()).toBe(2);
     expect(mender.inputs[0]?.prompt).toContain('Both pull requests work alone and break together.');
     expect(mender.inputs[0]?.prompt).toContain('test "both together" fails');
+    const done = ctx.ledger.entries().find((entry) => entry.kind === 'repair.done');
+    expect(done?.files).toEqual(['a.txt']);
+    const message = (await clash.t.repo.git(['show', '-s', '--format=%B', result.proof!.sha])).stdout;
+    expect(message).toContain('Files: a.txt');
   });
 
   it('goes to a person as same-fix when two sides add nearly the same list entry', async () => {

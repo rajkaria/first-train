@@ -121,12 +121,40 @@ function joinWithAndLocal(items: readonly string[]): string {
   return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 }
 
-export function hiddenAction(facts: Facts, pair: HiddenPairFact): string {
+function trainNumbers(facts: Facts): Set<number> {
   const onTrain = new Set<number>();
   if (facts.train !== null) {
     for (const car of facts.train.cars) for (const number of car.numbers) onTrain.add(number);
   }
-  const keptOnTrain = onTrain.has(Number(pair.kept));
+  return onTrain;
+}
+
+function repairForPair(facts: Facts, pair: HiddenPairFact): Facts['repairs'][number] | null {
+  let found: Facts['repairs'][number] | null = null;
+  for (const repair of facts.repairs) {
+    if (repair.seq <= pair.seq) continue;
+    const parts = repair.id.split('+').map((part) => part.trim());
+    const matches =
+      (parts[0] === pair.a && parts[1] === pair.b) || (parts[0] === pair.b && parts[1] === pair.a);
+    if (!matches) continue;
+    if (found === null || repair.seq > found.seq) found = repair;
+  }
+  return found;
+}
+
+export function hiddenAction(facts: Facts, pair: HiddenPairFact): string {
+  const repair = repairForPair(facts, pair);
+  if (repair !== null) {
+    if (repair.outcome !== 'repaired') return 'The repair was refused.';
+    const where = repair.files.length > 0 ? ` in ${joinWithAndLocal(repair.files)}` : '';
+    const proofUrl = repair.proofUrls.find((url) => /\/pull\/\d+/.test(url)) ?? '';
+    const proof = proofUrl === '' ? '' : `: ${proofLabel(proofUrl)}`;
+    let text = `Tirion repaired it${where}, and all checks and the quality gate pass${proof}.`;
+    const onTrain = trainNumbers(facts);
+    if (onTrain.has(Number(pair.a)) && onTrain.has(Number(pair.b))) text += ' Both are on the train.';
+    return text;
+  }
+  const keptOnTrain = trainNumbers(facts).has(Number(pair.kept));
   return `${pair.dropped} was left out. ${pair.kept} is${keptOnTrain ? '' : ' not'} on the train.`;
 }
 

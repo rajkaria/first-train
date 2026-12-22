@@ -1,3 +1,4 @@
+import { byText } from '../util/text.js';
 import type { Context } from '../context.js';
 import type { Entry, Ledger } from '../ledger/ledger.js';
 import { entryKey } from '../ledger/keys.js';
@@ -20,7 +21,7 @@ function sortValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sortValue);
   if (typeof value !== 'object' || value === null) return value;
   const out: Record<string, unknown> = {};
-  for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+  for (const key of Object.keys(value as Record<string, unknown>).sort(byText)) {
     out[key] = sortValue((value as Record<string, unknown>)[key]);
   }
   return out;
