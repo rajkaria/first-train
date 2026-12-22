@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 import { runScanCommand, USAGE, UsageError } from './commands/scan.js';
+import { runInitCommand } from './commands/init.js';
 import { runRepairCommand } from './commands/repair.js';
 
 export interface CliIo {
@@ -10,6 +11,7 @@ export interface CliIo {
   stderr: (text: string) => void;
   isTTY: boolean;
   env?: NodeJS.ProcessEnv;
+  cwd?: string;
   readToken?: () => Promise<string | null>;
 }
 
@@ -41,6 +43,9 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     }
     if (command === 'scan') {
       return await runScanCommand(rest, io);
+    }
+    if (command === 'init') {
+      return await runInitCommand(rest, io);
     }
     if (command === 'repair') {
       return await runRepairCommand(rest, io);

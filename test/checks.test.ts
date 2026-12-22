@@ -194,6 +194,25 @@ describe('readChecks', () => {
     });
   });
 
+  it('lists failing tests from a JUnit XML report', async () => {
+    const fake = createFakeGitHub();
+    const config = makeConfig({ checks: [{ name: 'unit', run: 'npm test', report: 'junit.xml' }] });
+    const run = fake.state.addRun('sha1');
+    const xml = `<testsuite name="unit"><testcase classname="test/a.test.ts" name="adds numbers" file="${ROOT}test/a.test.ts"><failure /></testcase></testsuite>`;
+    fake.state.finishRun(run.id, {
+      conclusion: 'failure',
+      jobs: [job('unit', 'failure')],
+      artifacts: [{ name: 'report-unit', data: makeZip([{ name: 'junit.xml', data: xml }]) }],
+    });
+    const deps: CheckDeps = { github: fake.github, repo: 'acme/app', config };
+    const checks = await readChecks(deps, 'sha1');
+    expect(checks.results[0]).toMatchObject({
+      name: 'unit',
+      state: 'failed',
+      failures: ['test/a.test.ts > adds numbers'],
+    });
+  });
+
   it('reports failures null when the report is missing or hostile', async () => {
     const fake = createFakeGitHub();
     const config = makeConfig();

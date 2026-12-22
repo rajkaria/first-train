@@ -1,0 +1,15 @@
+Read AGENTS.md, docs/DESIGN.md, src/config.ts, src/train/workflow-file.ts, src/train/checks.ts, src/commands/scan.ts, src/cli.ts and nights/valibot/first-train.config.json first. Another session is changing src/repair, src/train/board.ts, src/context.ts, src/queue and src/commands/repair.ts now: do not touch those.
+
+1. `src/commands/init.ts`: `first-train init [owner/repo] [--config file] [--queue owner/repo] [--dry-run]`, run inside a checkout of the repository it should look after.
+   - With no config file: look at the folder and write one. Repo name from the `origin` remote. Base branch from the remote's HEAD. Package manager from the lockfile (pnpm, yarn, npm, bun) and `packageManager` in package.json. Checks from package.json scripts: `test`, `typecheck` or `type-check` or `tsc`, `lint`; for vitest or jest as the test runner add the JSON reporter arguments and `report`. Setup: the install command that respects the lockfile and, where the tool has it, without install scripts. For a repo with no package.json write a config with one check to fill in and say so.
+   - With a config file: keep it, only write the workflow again.
+   - Write `.github/workflows/first-train-checks.yml` with `renderWorkflow` (or what it is called in workflow-file.ts).
+   - Nothing is pushed. Existing files that differ are not overwritten without `--force`; say what differs.
+   - Print what was written and the next steps in plain words: read the workflow, commit both files to the base branch, set up SonarQube Cloud automatic analysis (optional), the environment variables (`GITHUB_TOKEN` or `gh auth login`, the model key, `SONAR_TOKEN` for private projects), install Tirion for repairs, then `npx first-train ride`. Say that pull request code is sent to the model provider that was chosen.
+2. `src/train/report-file.ts` if the report reader in checks.ts only knows vitest and jest JSON: also accept JUnit XML (`<testcase classname name file>` with `<failure>` or `<error>`, skipped ones ignored), written by hand without a dependency, with the same size limits, no entity expansion except the five standard ones and numeric ones, and never throwing on broken input (then there are no names). Chosen by the file name ending in `.xml`. Use it from checks.ts.
+3. `nights/fastify/first-train.config.json`: repo `rajkaria/fastify`, queue `fastify/fastify`, base main, syncBase true, node 24, setup `npm install --ignore-scripts`, checks: `unit` = `npx borp --reporter=spec --reporter=junit:junit.xml` with report `junit.xml`; `types` = `npm run test:types`; `lint` = `npm run lint`; sonar project `rajkaria_fastify`. Plus the rendered workflow is not stored here.
+4. Add `init` to the CLI and its help. `first-train --help` lists every command that exists with one line each, and works with no config.
+
+Tests: `test/init.test.ts` in temp folders for vitest with pnpm, jest with npm, no package.json, an existing config, an existing different workflow; `test/report-file.test.ts` for JUnit with failures, nested suites, broken XML, an entity bomb.
+
+Functions under cognitive complexity 15. Run your tests and `npx tsc --noEmit`. Work quickly.

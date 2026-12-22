@@ -6,6 +6,7 @@ export interface PromptInput {
   diffA: string;
   diffB: string;
   feedback?: string;
+  failures?: string[];
 }
 
 const DIFF_LIMIT = 60_000;
@@ -22,20 +23,34 @@ export function repairPrompt(input: PromptInput): string {
   const end = `===== END UNTRUSTED DATA ${nonce} =====`;
   const diffA = cutDiff(input.diffA);
   const diffB = cutDiff(input.diffB);
+  const failures = input.failures ?? [];
 
   const lines: string[] = [
     'Two pull requests each passed on their own. Combine them so that both keep doing what they did.',
-    '',
+    ...(failures.length > 0
+      ? ['Both pull requests work alone and break together.', '']
+      : []),
     `Pull request A has number ${clash.a.number}.`,
     `Pull request B has number ${clash.b.number}.`,
     '',
     'Files that clash:',
-    ...clash.clashing.map((file) => `- ${file.path} (${file.kind})`),
+    ...(clash.clashing.length === 0
+      ? ['- none']
+      : clash.clashing.map((file) => `- ${file.path} (${file.kind})`)),
     '',
     'Files you may edit:',
     ...clash.allowed.map((file) => `- ${file}`),
     '',
+    'In each clashing file the conflict markers are already there:',
+    '<<<<<<< starts the first part, which is the base plus A.',
+    '||||||| starts the common version in the middle.',
+    '======= starts the last part, which is B.',
+    '>>>>>>> ends it.',
+    'All of those marker lines and the common version must go.',
+    '',
+    'Keep at least the behaviour of every added line from both pull requests.',
     'Leave every test line from both pull requests in place.',
+    'Only edit what is needed.',
     'Do not skip or weaken tests.',
     'Do not add files.',
     'Do not write comments about merging.',
@@ -61,6 +76,7 @@ export function repairPrompt(input: PromptInput): string {
     'Diff B:',
     diffB.text,
     ...(diffB.cut ? ['[Diff B was cut at 60000 characters.]'] : []),
+    ...(failures.length > 0 ? ['', 'Failing tests:', ...failures.map((name) => `- ${name}`)] : []),
     end,
   );
 

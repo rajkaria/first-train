@@ -30,6 +30,30 @@ query OpenPulls($owner: String!, $name: String!, $base: String!, $first: Int!, $
   }
 }`;
 
+export const PULL_BY_NUMBER_QUERY = `
+query PullByNumber($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      number
+      title
+      author { login }
+      headRefOid
+      baseRefName
+      createdAt
+      updatedAt
+      isDraft
+      mergeable
+      additions
+      deletions
+      url
+      reviewDecision
+      commits(last: 1) {
+        nodes { commit { statusCheckRollup { state } } }
+      }
+    }
+  }
+}`;
+
 export const SINGLE_PULL_QUERY = `
 query SinglePull($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {

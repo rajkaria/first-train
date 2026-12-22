@@ -4,6 +4,7 @@ import type { PullRequest } from '../types.js';
 import { createTransport, type CreateGitHubOptions } from './http-transport.js';
 import {
   OPEN_PULLS_QUERY,
+  PULL_BY_NUMBER_QUERY,
   mapCheckRun,
   mapOpenPull,
   mapPull,
@@ -52,6 +53,14 @@ export function createGitHub(options: CreateGitHubOptions): GitHub {
       return { total, pulls };
     },
 
+    async pullRequest(repo: string, number: number) {
+      assertRepo(repo);
+      const [owner, name] = splitRepo(repo);
+      const data = await transport.graphql(PULL_BY_NUMBER_QUERY, { owner, name, number });
+      const node = data.repository?.pullRequest as Record<string, any> | null | undefined;
+      return node ? mapPull(node) : null;
+    },
+
     async branchSha(repo: string, branch: string) {
       assertRepo(repo);
       const url = `${apiUrl}/repos/${repo}/branches/${encodeURIComponent(branch)}`;
@@ -86,6 +95,15 @@ export function createGitHub(options: CreateGitHubOptions): GitHub {
     async closePull(repo: string, number: number) {
       assertRepo(repo);
       const response = await request('PATCH', `${apiUrl}/repos/${repo}/pulls/${number}`, { body: { state: 'closed' }, canRetry: false });
+      await ensureOk(response);
+    },
+
+    async updatePull(repo: string, number: number, pull: { title?: string; body?: string }) {
+      assertRepo(repo);
+      const body: Record<string, string> = {};
+      if (pull.title !== undefined) body.title = pull.title;
+      if (pull.body !== undefined) body.body = pull.body;
+      const response = await request('PATCH', `${apiUrl}/repos/${repo}/pulls/${number}`, { body, canRetry: false });
       await ensureOk(response);
     },
 

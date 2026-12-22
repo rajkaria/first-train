@@ -43,6 +43,7 @@ function makeInput(options: InputOptions = {}): InspectInput {
       a: { number: 1, title: 'A', sha: '1'.repeat(40) },
       b: { number: 2, title: 'B', sha: '2'.repeat(40) },
       mergedA: '3'.repeat(40),
+      treeB: '5'.repeat(40),
       tree: '4'.repeat(40),
       clashing: options.clashing ?? [{ path: 'f.txt', kind: 'content', mode: '100644' }],
       allowed: options.allowed ?? ['f.txt'],

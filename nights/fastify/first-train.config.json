@@ -1,0 +1,16 @@
+{
+  "repo": "rajkaria/fastify",
+  "queue": "fastify/fastify",
+  "base": "main",
+  "syncBase": true,
+  "node": "24",
+  "setup": [
+    "npm install --ignore-scripts"
+  ],
+  "checks": [
+    { "name": "unit", "run": "npx borp --reporter=spec --reporter=junit:junit.xml", "report": "junit.xml" },
+    { "name": "types", "run": "npm run test:types" },
+    { "name": "lint", "run": "npm run lint" }
+  ],
+  "sonar": { "projectKey": "rajkaria_fastify" }
+}

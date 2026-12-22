@@ -27,6 +27,8 @@ describe('openClash', () => {
     expect(clash.clashing).toEqual([{ path: 'f.txt', kind: 'content', mode: '100644' }]);
     expect(clash.allowed).toContain('f.txt');
     expect(clash.mergedA).toMatch(/^[0-9a-f]{40}$/);
+    expect(clash.treeB).toMatch(/^[0-9a-f]{40}$/);
+    expect(await readBlob(t.repo, clash.treeB, 'f.txt')).toBe('from b\n');
     const text = await readBlob(t.repo, clash.tree, 'f.txt');
     expect(text).toContain('<<<<<<< ');
     expect(text).toContain('||||||| ');

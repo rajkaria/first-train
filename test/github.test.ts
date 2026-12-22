@@ -11,6 +11,25 @@ function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
+function pullWithNumber(number: number) {
+  return {
+    number,
+    title: `PR ${number}`,
+    author: 'alice',
+    headSha: `sha${number}`,
+    baseRef: 'main',
+    createdAt: '2024-01-01T00:00:00Z',
+    updatedAt: '2024-01-02T00:00:00Z',
+    isDraft: false,
+    mergeable: 'MERGEABLE',
+    checks: 'passed',
+    approved: false,
+    additions: 1,
+    deletions: 0,
+    url: `https://github.com/a/b/pull/${number}`,
+  } as const;
+}
+
 function makeNode(
   number: number,
   rollup: string | null,
@@ -153,6 +172,37 @@ describe('createGitHub', () => {
     expect(sent).toEqual({ body: 'hello world' });
   });
 
+  it('updates a pull request title through updatePull', async () => {
+    let sent: unknown;
+    const fetch: MockFetch = async (_input, init) => {
+      sent = JSON.parse(String(init?.body));
+      return jsonResponse({});
+    };
+    const github = createGitHub({ token: 't', fetch });
+    await github.updatePull('a/b', 9, { title: 'First Train: 2 pull requests, ready to merge' });
+    expect(sent).toEqual({ title: 'First Train: 2 pull requests, ready to merge' });
+  });
+
+  it('looks a pull request up by number', async () => {
+    let variables: Record<string, unknown> | undefined;
+    const fetch: MockFetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as { variables: Record<string, unknown> };
+      variables = body.variables;
+      return jsonResponse({ data: { repository: { pullRequest: makeNode(205, 'SUCCESS') } } });
+    };
+    const github = createGitHub({ token: 't', fetch });
+    const found = await github.pullRequest('a/b', 205);
+    expect(variables).toMatchObject({ owner: 'a', name: 'b', number: 205 });
+    expect(found?.number).toBe(205);
+    expect(found?.title).toBe('PR 205');
+  });
+
+  it('returns null when the pull request is missing', async () => {
+    const fetch: MockFetch = async () => jsonResponse({ data: { repository: { pullRequest: null } } });
+    const github = createGitHub({ token: 't', fetch });
+    expect(await github.pullRequest('a/b', 999)).toBeNull();
+  });
+
   it('gives each try a signal and retries a timeout like a network error', async () => {
     let calls = 0;
     const waits: number[] = [];
@@ -290,6 +340,22 @@ describe('createFakeGitHub', () => {
     expect(artifacts).toHaveLength(1);
     expect(artifacts[0]?.bytes).toBe(1);
     expect(Array.from(await github.downloadArtifact('a/b', artifacts[0]!.id, 1))).toEqual([9]);
+  });
+
+  it('finds a pull request by number in the fake beyond the first page', async () => {
+    const { github, state } = createFakeGitHub();
+    state.pulls.push(pullWithNumber(205));
+    expect((await github.pullRequest('a/b', 205))?.number).toBe(205);
+    expect(await github.pullRequest('a/b', 404)).toBeNull();
+  });
+
+  it('updates a pull request title in the fake', async () => {
+    const { github, state } = createFakeGitHub();
+    state.shas['a/b:feat'] = 'sha';
+    const created = await github.createPull('a/b', { head: 'feat', base: 'main', title: 'old', body: 'body' });
+    await github.updatePull('a/b', created.number, { title: 'new' });
+    expect(state.owned[0]?.pull.title).toBe('new');
+    expect(state.owned[0]?.pull.body).toBe('body');
   });
 
   it('setCheckRuns sets check runs for a sha', async () => {

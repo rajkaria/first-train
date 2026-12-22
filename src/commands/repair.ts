@@ -1,6 +1,6 @@
 import { parseArgs } from 'node:util';
-import { openContext } from '../context.js';
-import { fetchRefs, resolveSha } from '../git/repo.js';
+import { openContext, type Context, type ContextOptions } from '../context.js';
+import { fetchBase, fetchPull } from '../queue/fetch.js';
 import { repairPair } from '../repair/repair-pair.js';
 import { baseline } from '../train/verify.js';
 import { UsageError } from './scan.js';
@@ -11,6 +11,7 @@ export interface RepairCommandIo {
   isTTY: boolean;
   env?: NodeJS.ProcessEnv;
   readToken?: () => Promise<string | null>;
+  open?: (options: ContextOptions) => Promise<Context>;
 }
 
 interface ParsedRepairArgs {
@@ -63,32 +64,29 @@ export function parseRepairArgs(args: readonly string[]): ParsedRepairArgs {
 
 export async function runRepairCommand(args: readonly string[], io: RepairCommandIo): Promise<number> {
   const parsed = parseRepairArgs(args);
-  const ctx = await openContext({
+  const ctx = await (io.open ?? openContext)({
     configFile: parsed.configFile,
     runsDir: parsed.runsDir,
     runId: parsed.runId,
   });
   try {
-    const { pulls } = await ctx.github.openPullRequests(ctx.config.queue, {
-      base: ctx.config.base,
-      limit: ctx.config.limit,
-    });
-    const aPull = pulls.find((pull) => pull.number === parsed.a);
-    const bPull = pulls.find((pull) => pull.number === parsed.b);
+    const [aPull, bPull] = await Promise.all([
+      ctx.github.pullRequest(ctx.config.queue, parsed.a),
+      ctx.github.pullRequest(ctx.config.queue, parsed.b),
+    ]);
     if (!aPull || !bPull) {
       io.stderr(`Could not find both pull requests ${parsed.a} and ${parsed.b} in ${ctx.config.queue}.\n`);
       return 1;
     }
 
     io.stderr('Fetching the base branch and the two heads.\n');
-    await fetchRefs(ctx.git, [
-      `refs/heads/${ctx.config.base}:refs/first-train/base`,
-      `refs/pull/${parsed.a}/head:refs/first-train/pr/${parsed.a}`,
-      `refs/pull/${parsed.b}/head:refs/first-train/pr/${parsed.b}`,
-    ]);
-    const baseSha = await resolveSha(ctx.git, 'refs/first-train/base');
-    const aSha = await resolveSha(ctx.git, `refs/first-train/pr/${parsed.a}`);
-    const bSha = await resolveSha(ctx.git, `refs/first-train/pr/${parsed.b}`);
+    if (ctx.config.syncBase) await ctx.github.syncFork(ctx.config.queue, ctx.config.base);
+    const baseSha = await fetchBase(ctx.git, {
+      repo: ctx.config.queue,
+      base: ctx.config.base,
+      baseRepo: ctx.config.repo,
+    });
+    const [aSha, bSha] = await Promise.all([fetchPull(ctx.git, parsed.a), fetchPull(ctx.git, parsed.b)]);
 
     const baseChecks = await baseline(ctx, baseSha);
 

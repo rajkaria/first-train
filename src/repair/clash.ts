@@ -20,6 +20,7 @@ export interface ClashCase {
   a: Side;
   b: Side;
   mergedA: string;
+  treeB: string;
   tree: string;
   clashing: ClashFile[];
   allowed: string[];
@@ -122,6 +123,13 @@ export async function openClash(
     FIXED_DATE,
   );
 
+  const mergedIntoBaseB = await testMerge(repo, baseSha, bSha);
+  if (!mergedIntoBaseB.clean) {
+    throw new Error(
+      `pull request ${input.b.number} does not merge cleanly into the base; it cannot be repaired as a clash`,
+    );
+  }
+
   const mergeResult = await repo.git(
     ['-c', 'merge.conflictStyle=diff3', 'merge-tree', '--write-tree', '--no-messages', '-z', mergedA, bSha],
     { okCodes: [0, 1] },
@@ -166,6 +174,7 @@ export async function openClash(
     a: { ...input.a, sha: aSha },
     b: { ...input.b, sha: bSha },
     mergedA,
+    treeB: mergedIntoBaseB.tree,
     tree: parsed.tree,
     clashing,
     allowed,

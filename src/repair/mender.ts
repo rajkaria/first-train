@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir, userInfo } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import {
   CommandSubagentRunner,
@@ -15,9 +15,9 @@ export interface MendInput {
   model: string;
   capUsd: number;
   timeoutMs: number;
-  stateDir: string;
   sessionFile: string;
   modelKeys: Record<string, string>;
+  githubToken?: string;
   tirion?: string;
 }
 
@@ -30,9 +30,12 @@ export interface MendResult {
   model: string;
   exit: number;
   tools: Record<string, number>;
+  exitClassification?: string;
+  sessionRefused?: boolean;
 }
 
 const INSTALL_PAGE = 'https://github.com/tirioncode/tirion';
+const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 
 const DENIED_TOOLS = [
   'shell',
@@ -81,18 +84,20 @@ function missingProgram(where: string): Error {
 
 function findTirion(override?: string): string {
   if (override !== undefined && override !== '') {
-    if (!existsSync(override)) throw missingProgram(override);
-    return override;
+    const path = resolve(override);
+    if (!existsSync(path)) throw missingProgram(path);
+    return path;
   }
   const bin = process.env.TIRION_BIN;
   if (bin !== undefined && bin !== '') {
-    if (!existsSync(bin)) throw missingProgram(bin);
-    return bin;
+    const path = resolve(bin);
+    if (!existsSync(path)) throw missingProgram(path);
+    return path;
   }
   const local = join(homedir(), '.local', 'bin', 'tirion');
-  if (existsSync(local)) return local;
+  if (existsSync(local)) return resolve(local);
   const onPath = findOnPath('tirion');
-  if (onPath !== null) return onPath;
+  if (onPath !== null) return resolve(onPath);
   throw new Error(
     `Tirion was not found on this machine. Install it from ${INSTALL_PAGE}, or set TIRION_BIN to the tirion program.`,
   );
@@ -127,17 +132,43 @@ function needsPersonAnswer(answer: string): boolean {
   return answer.split(/\r?\n/).some((line) => line.startsWith('NEEDS A PERSON:'));
 }
 
-async function keepSessionExport(file: string): Promise<void> {
+function readExitClassification(value: unknown): string {
+  if (value === null || typeof value !== 'object') return '';
+  const object = value as Record<string, unknown>;
+  for (const key of ['exit_classification', 'exitClassification']) {
+    const item = object[key];
+    if (typeof item === 'string') return item;
+  }
+  return '';
+}
+
+function cleanSession(text: string): string {
+  const user = userInfo().username;
+  let out = text.replaceAll(homedir(), '~');
+  if (user !== '') out = out.replaceAll(user, 'user');
+  return out;
+}
+
+async function keepSessionExport(rawFile: string, finalFile: string, secrets: readonly string[]): Promise<boolean> {
+  let text: string;
   try {
-    if (existsSync(file)) {
-      const text = await readFile(file);
-      await writeFile(`${file}.gz`, gzipSync(text));
-    }
+    if (!existsSync(rawFile)) return false;
+    text = cleanSession(await readFile(rawFile, 'utf8'));
+  } catch {
+    // the session export is evidence, not the answer; never break the repair for it
+    return false;
+  }
+  if (secrets.some((secret) => secret !== '' && text.includes(secret))) {
+    await rm(finalFile, { force: true });
+    return true;
+  }
+  try {
+    await mkdir(dirname(finalFile), { recursive: true });
+    await writeFile(finalFile, gzipSync(text));
   } catch {
     // the session export is evidence, not the answer; never break the repair for it
   }
-  await rm(file, { force: true });
-  await rm(`${file}.atif`, { recursive: true, force: true });
+  return false;
 }
 
 export async function mend(input: MendInput): Promise<MendResult> {
@@ -156,10 +187,11 @@ export async function mend(input: MendInput): Promise<MendResult> {
   env.TIRION_BUILD_PROVIDER_PROFILE = provider;
   env.TIRION_BUILD_BASE_MODEL = model;
   env.TIRION_SESSION_COST_CAP_USD = String(input.capUsd);
-  env.TIRION_SESSION_EXPORT_FILE = input.sessionFile;
 
-  const tirionHome = join(input.stateDir, 'tirion');
+  const tirionHome = await mkdtemp(join(tmpdir(), 'first-train-tirion-home-'));
+  const rawSession = join(tirionHome, 'session.jsonl');
   env.TIRION_HOME = tirionHome;
+  env.TIRION_SESSION_EXPORT_FILE = rawSession;
   await mkdir(join(tirionHome, 'config'), { recursive: true });
   await writeFile(
     join(tirionHome, 'config', 'user-settings.toml'),
@@ -191,28 +223,40 @@ export async function mend(input: MendInput): Promise<MendResult> {
     timeoutMs: input.timeoutMs,
   });
 
-  const sandbox = new LocalSandbox({ mode: 'local', root: input.dir, inheritEnv: false });
+  const sandbox = new LocalSandbox({
+    mode: 'local',
+    root: input.dir,
+    inheritEnv: false,
+    commandAllowlist: [program],
+    timeoutMs: input.timeoutMs,
+    maxOutputBytes: MAX_OUTPUT_BYTES,
+  });
   const runner = new CommandSubagentRunner({ defaultTimeoutMs: input.timeoutMs });
 
-  let exit: number;
-  let timedOut: boolean;
-  let stdout: string;
+  let exit = 1;
+  let timedOut = false;
+  let stdout = '';
+  let sessionRefused = false;
   try {
-    const result = await runner.run({
-      task: 'Repair the clashing pull requests in this folder.',
-      profile,
-      sandbox,
-      stdin: input.prompt,
-      timeoutMs: input.timeoutMs,
-    });
-    exit = result.exitCode;
-    timedOut = result.timedOut;
-    stdout = result.stdout;
+    try {
+      const result = await runner.run({
+        task: 'Repair the clashing pull requests in this folder.',
+        profile,
+        sandbox,
+        stdin: input.prompt,
+        timeoutMs: input.timeoutMs,
+      });
+      exit = result.exitCode;
+      timedOut = result.timedOut;
+      stdout = result.stdout;
+    } finally {
+      await sandbox.dispose();
+    }
   } finally {
-    await sandbox.dispose();
+    const secrets = [...Object.values(input.modelKeys), input.githubToken ?? ''].filter((item) => item !== '');
+    sessionRefused = await keepSessionExport(rawSession, input.sessionFile, secrets);
+    await rm(tirionHome, { recursive: true, force: true });
   }
-
-  await keepSessionExport(input.sessionFile);
 
   let parsed: unknown = {};
   try {
@@ -225,10 +269,14 @@ export async function mend(input: MendInput): Promise<MendResult> {
   const usage = (parsed as { usage?: { session?: Record<string, unknown> } }).usage?.session ?? {};
   const usd = numberField(usage.estimated_usd_micros) / 1_000_000;
   const tools = readTools((parsed as { tools?: unknown }).tools);
+  const exitClassification = readExitClassification(parsed);
 
   let outcome: MendResult['outcome'];
   let retryable: boolean;
-  if (timedOut || exit === 143) {
+  if (exitClassification === 'permission_fail') {
+    outcome = 'failed';
+    retryable = false;
+  } else if (timedOut || exit === 143) {
     outcome = 'failed';
     retryable = true;
   } else if (exit === 75) {
@@ -251,5 +299,7 @@ export async function mend(input: MendInput): Promise<MendResult> {
     model,
     exit,
     tools,
+    exitClassification,
+    sessionRefused,
   };
 }

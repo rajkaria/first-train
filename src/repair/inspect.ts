@@ -251,9 +251,15 @@ export async function inspectRepair(_repo: Repo, input: InspectInput): Promise<I
     }
   }
 
-  for (const path of clashing) {
-    if ((await input.before(path)) === (await afterText(path))) {
-      add('nothing-changed', path, 'clashing file is byte for byte as before');
+  if (clashing.length === 0) {
+    if (changedMap.size === 0) {
+      add('nothing-changed', '', 'no file changed at all');
+    }
+  } else {
+    for (const path of clashing) {
+      if ((await input.before(path)) === (await afterText(path))) {
+        add('nothing-changed', path, 'clashing file is byte for byte as before');
+      }
     }
   }
 

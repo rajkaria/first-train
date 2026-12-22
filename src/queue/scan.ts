@@ -1,8 +1,9 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { fetchRefs, openMirror, resolveSha } from '../git/repo.js';
+import { openMirror } from '../git/repo.js';
 import type { GitHub } from '../github/client.js';
 import type { PullRequest, ScanResult } from '../types.js';
+import { fetchBase, fetchPull } from './fetch.js';
 import { mapClashes } from './map.js';
 import { sortQueue } from './scout.js';
 import { selectTrain } from './select.js';
@@ -12,6 +13,7 @@ export interface ScanOptions {
   github: GitHub;
   base?: string;
   baseRepo?: string;
+  syncBase?: boolean;
   limit?: number;
   maxCars?: number;
   cacheDir?: string;
@@ -44,21 +46,22 @@ export async function scan(options: ScanOptions): Promise<ScanResult> {
   const mirror = await openMirror(options.cloneUrl ?? `https://github.com/${repo}.git`, mirrorDir(repo, options.cacheDir));
 
   onStep('Fetching the base branch');
-  if (options.baseRepo !== undefined && options.baseRepo !== repo) {
-    const baseUrl = options.baseCloneUrl ?? `https://github.com/${options.baseRepo}.git`;
-    await mirror.git(['fetch', '--no-tags', '--force', baseUrl, `refs/heads/${base}:refs/first-train/base`]);
-  } else {
-    await fetchRefs(mirror, [`refs/heads/${base}:refs/first-train/base`]);
+  if (options.syncBase === true) {
+    await github.syncFork(repo, base);
   }
-  const baseSha = await resolveSha(mirror, 'refs/first-train/base');
+  const baseSha = await fetchBase(mirror, {
+    repo,
+    base,
+    baseRepo: options.baseRepo,
+    baseCloneUrl: options.baseCloneUrl,
+  });
 
   onStep('Fetching pull request heads');
   const fetched: PullRequest[] = [];
   const failed: { number: number; reason: string }[] = [];
   for (const pull of split.ready) {
     try {
-      await fetchRefs(mirror, [`refs/pull/${pull.number}/head:refs/first-train/pr/${pull.number}`]);
-      const sha = await resolveSha(mirror, `refs/first-train/pr/${pull.number}`);
+      const sha = await fetchPull(mirror, pull.number);
       fetched.push({ ...pull, headSha: sha });
     } catch {
       failed.push({ number: pull.number, reason: 'could not be fetched' });

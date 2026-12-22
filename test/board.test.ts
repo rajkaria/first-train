@@ -9,7 +9,7 @@ import { createFakeGitHub, type FakeGitHub } from '../src/github/fake.js';
 import { openRepo, type Repo } from '../src/git/repo.js';
 import { openLedger, type Ledger } from '../src/ledger/ledger.js';
 import type { GateDeps } from '../src/sonar/gate.js';
-import { board, type BoardInput } from '../src/train/board.js';
+import { board, lastReady, type BoardInput } from '../src/train/board.js';
 import type { Car } from '../src/train/couple.js';
 import type { CommitChecks } from '../src/train/checks.js';
 import { openMemory } from '../src/crew/memory.js';
@@ -454,6 +454,96 @@ describe('board', () => {
     expect(result.reason.toLowerCase()).toContain('did not finish');
     expect(result.train).toBeNull();
     expect(result.tries).toBe(1);
+  });
+
+  it('uses the plain title until the train is ready and then updates it', async () => {
+    const { t, base } = await baseRepo();
+    const a = await commitOnBranch(t, base, 'a', { 'a.txt': 'a\n' }, null, 'a');
+    const h = await makeHarness(t);
+    const result = await board(h.ctx, boardInput(base, passedChecks(base), [car('1', a)]));
+
+    expect(result.outcome).toBe('ready');
+    const created = h.fake.calls.find((call) => call.method === 'createPull');
+    expect((created?.args[1] as { title: string }).title).toBe('First Train: 1 pull request');
+    const updates = h.fake.calls.filter((call) => call.method === 'updatePull');
+    expect(updates).toHaveLength(1);
+    expect((updates[0]?.args[2] as { title: string }).title).toBe(
+      'First Train: 1 pull request, ready to merge',
+    );
+    expect(h.fake.state.owned[0]?.pull.title).toBe('First Train: 1 pull request, ready to merge');
+  });
+
+  it('keeps the last ready train open when a newer train is not ready', async () => {
+    const { t, base } = await baseRepo();
+    const a = await commitOnBranch(t, base, 'a', { 'a.txt': 'a\n' }, null, 'a');
+    const b = await commitOnBranch(t, base, 'b', { 'b.txt': 'b\n' }, null, 'b');
+    let gateOk = true;
+    const h = await makeHarness(t, {
+      gate: () =>
+        gateDeps((url) => {
+          if (url.includes('project_pull_requests/list')) {
+            if (!gateOk) return json({ pullRequests: [] });
+            return json({
+              pullRequests: h.fake.state.owned.map((owned) => ({
+                key: String(owned.pull.number),
+                analysisDate: '2026-01-01T00:00:00Z',
+                commit: { sha: owned.pull.headSha },
+                status: { qualityGateStatus: 'OK' },
+              })),
+            });
+          }
+          return json({});
+        }),
+    });
+    const first = await board(h.ctx, boardInput(base, passedChecks(base), [car('1', a)]));
+    expect(first.outcome).toBe('ready');
+    const firstPull = h.fake.state.owned[0]!.pull;
+    const firstBranch = first.train!.branch;
+
+    gateOk = false;
+    const second = await board(h.ctx, boardInput(base, passedChecks(base), [car('2', b)]));
+    expect(second.outcome).toBe('not-ready');
+    expect(h.fake.state.owned.map((owned) => owned.pull.number)).toEqual([firstPull.number]);
+    expect(lastReady(h.ctx)?.branch).toBe(firstBranch);
+    const closed = h.fake.calls.filter((call) => call.method === 'closePull').map((call) => call.args[1]);
+    expect(closed).not.toContain(firstPull.number);
+  });
+
+  it('closes the last ready train when the base moved since', async () => {
+    const { t, base } = await baseRepo();
+    const a = await commitOnBranch(t, base, 'a', { 'a.txt': 'a\n' }, null, 'a');
+    let gateOk = true;
+    const h = await makeHarness(t, {
+      gate: () =>
+        gateDeps((url) => {
+          if (url.includes('project_pull_requests/list')) {
+            if (!gateOk) return json({ pullRequests: [] });
+            return json({
+              pullRequests: h.fake.state.owned.map((owned) => ({
+                key: String(owned.pull.number),
+                analysisDate: '2026-01-01T00:00:00Z',
+                commit: { sha: owned.pull.headSha },
+                status: { qualityGateStatus: 'OK' },
+              })),
+            });
+          }
+          return json({});
+        }),
+    });
+    const first = await board(h.ctx, boardInput(base, passedChecks(base), [car('1', a)]));
+    expect(first.outcome).toBe('ready');
+    const firstPullNumber = h.fake.state.owned[0]!.pull.number;
+
+    await t.checkout('main');
+    await t.write('newbase.txt', 'new\n');
+    const newBase = await t.commitAll('new base');
+    const c = await commitOnBranch(t, newBase, 'c', { 'c.txt': 'c\n' }, null, 'c');
+    gateOk = false;
+    const second = await board(h.ctx, boardInput(newBase, passedChecks(newBase), [car('3', c)]));
+    expect(second.outcome).toBe('not-ready');
+    expect(h.fake.state.owned).toHaveLength(0);
+    const closed = h.fake.calls.filter((call) => call.method === 'closePull').map((call) => call.args[1]);
+    expect(closed).toContain(firstPullNumber);
   });
 
   it('creates no second branch or pull request when stopped after an outside action', async () => {

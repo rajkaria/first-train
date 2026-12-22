@@ -13,10 +13,12 @@ export class UsageError extends Error {
 }
 
 export const USAGE = [
-  'Usage: first-train scan <owner/repo> [--base b] [--limit n] [--max-cars n] [--json]',
-  '       first-train repair <number> <number> [--config file] [--runs dir] [--run id]',
-  '       first-train help',
-  '       first-train --version',
+  'Usage:',
+  '  first-train scan <owner/repo> [--base b] [--limit n] [--max-cars n] [--json]  list pull requests that can land together',
+  '  first-train init [owner/repo] [--config file] [--queue owner/repo] [--dry-run] [--force]  write the config and checks workflow',
+  '  first-train repair <number> <number> [--config file] [--runs dir] [--run id]  repair a clash between two pull requests',
+  '  first-train help  show this help',
+  '  first-train --version  show the version',
 ].join('\n');
 
 export interface ScanCommandIo {

@@ -41,11 +41,13 @@ export interface GitHub {
   // reading a queue
   repoInfo(repo: string): Promise<{ defaultBranch: string; private: boolean }>;
   openPullRequests(repo: string, options: { base: string; limit: number }): Promise<{ total: number; pulls: PullRequest[] }>;
+  pullRequest(repo: string, number: number): Promise<PullRequest | null>; // null when missing
   branchSha(repo: string, branch: string): Promise<string | null>; // null when missing
   // pull requests we own
   findPull(repo: string, headBranch: string, base: string): Promise<OpenPull | null>; // open ones only
   createPull(repo: string, pull: { head: string; base: string; title: string; body: string }): Promise<OpenPull>;
   closePull(repo: string, number: number): Promise<void>;
+  updatePull(repo: string, number: number, pull: { title?: string; body?: string }): Promise<void>;
   updatePullBody(repo: string, number: number, body: string): Promise<void>;
   // checks
   checkRuns(repo: string, sha: string): Promise<CheckRun[]>;

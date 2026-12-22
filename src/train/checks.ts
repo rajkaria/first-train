@@ -1,6 +1,7 @@
 import type { Config, CheckConfig } from '../config.js';
 import type { GitHub, WorkflowJob } from '../github/client.js';
 import { readZip } from '../util/zip.js';
+import { normalizeName, readReportFile } from './report-file.js';
 import { WORKFLOW } from './workflow-file.js';
 
 export interface CheckResult {
@@ -34,72 +35,6 @@ function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function normalizeName(name: string): string {
-  return name.replace(/\\/g, '/').replace(/^\.\//, '');
-}
-
-function checkoutRoot(repo: string): string {
-  const name = repo.slice(repo.indexOf('/') + 1);
-  return `/home/runner/work/${name}/${name}/`;
-}
-
-function relativeFile(path: string, root: string): string {
-  const clean = path.replace(/\\/g, '/');
-  if (clean.startsWith(root)) return clean.slice(root.length);
-  if (clean.startsWith('/')) return clean.slice(1);
-  return clean.replace(/^\.\//, '');
-}
-
-function testName(assertion: Record<string, unknown>): string {
-  if (typeof assertion.fullName === 'string' && assertion.fullName.trim().length > 0) {
-    return assertion.fullName.trim();
-  }
-  const parts: string[] = [];
-  if (Array.isArray(assertion.ancestorTitles)) {
-    for (const part of assertion.ancestorTitles) {
-      if (typeof part === 'string' && part.length > 0) parts.push(part);
-    }
-  }
-  if (typeof assertion.title === 'string' && assertion.title.length > 0) parts.push(assertion.title);
-  return parts.join(' ');
-}
-
-function readReportFiles(root: unknown, repo: string): string[] | null {
-  if (!isObject(root) || !Array.isArray(root.testResults)) return null;
-  const base = checkoutRoot(repo);
-  const failures: string[] = [];
-  const seen = new Set<string>();
-  const add = (line: string): void => {
-    if (!seen.has(line)) {
-      seen.add(line);
-      failures.push(line);
-    }
-  };
-  for (const result of root.testResults) {
-    if (!isObject(result)) continue;
-    const fileName = typeof result.name === 'string' ? relativeFile(result.name, base) : '';
-    if (fileName.length === 0) continue;
-    let failedTests = 0;
-    if (Array.isArray(result.assertionResults)) {
-      for (const assertion of result.assertionResults) {
-        if (!isObject(assertion)) continue;
-        if (assertion.status !== 'failed') continue;
-        failedTests += 1;
-        const name = testName(assertion);
-        add(name.length > 0 ? `${fileName} > ${name}` : `${fileName} > (did not run)`);
-      }
-    }
-    if (failedTests === 0 && result.status === 'failed') {
-      add(`${fileName} > (did not run)`);
-    }
-  }
-  return failures.length > 0 ? failures : null;
-}
-
 function pickReport(files: Map<string, Uint8Array>, reportPath: string): Uint8Array | null {
   const wanted = normalizeName(reportPath);
   const entries = [...files.entries()].map(([name, data]) => [normalizeName(name), data] as const);
@@ -120,8 +55,7 @@ function parseReportData(bytes: Uint8Array, reportPath: string, repo: string): s
     const files = readZip(bytes, { maxFiles: REPORT_MAX_FILES, maxBytes: UNPACKED_MAX_BYTES });
     const report = pickReport(files, reportPath);
     if (!report) return null;
-    const text = new TextDecoder('utf-8', { fatal: false }).decode(report);
-    return readReportFiles(JSON.parse(text) as unknown, repo);
+    return readReportFile(report, reportPath, repo);
   } catch {
     return null;
   }

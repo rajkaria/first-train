@@ -1,6 +1,6 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Config } from '../src/config.js';
 import type { Context } from '../src/context.js';
@@ -12,6 +12,7 @@ import { repairPair } from '../src/repair/repair-pair.js';
 import type { MendInput, MendResult } from '../src/repair/mender.js';
 import type { GateDeps } from '../src/sonar/gate.js';
 import type { CommitChecks } from '../src/train/checks.js';
+import { pairBranch } from '../src/train/couple.js';
 import { makeRepo, type TestRepo } from './helpers/repo.js';
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -105,6 +106,59 @@ async function changelogClash(): Promise<ClashRepo> {
   };
 }
 
+async function cleanPair(): Promise<ClashRepo> {
+  const t = await makeRepo();
+  cleanups.push(t.cleanup);
+  await t.write('f.txt', 'base\n');
+  const baseSha = await t.commitAll('base');
+  await t.branch('a');
+  await t.branch('b');
+
+  await t.checkout('a');
+  await t.write('a.txt', 'from a\n');
+  const aSha = await t.commitAll('a');
+
+  await t.checkout('b');
+  await t.write('b.txt', 'from b\n');
+  const bSha = await t.commitAll('b');
+
+  return {
+    t,
+    baseSha,
+    a: { number: 1704, title: 'Add A', sha: aSha },
+    b: { number: 1756, title: 'Add B', sha: bSha },
+  };
+}
+
+async function oldBaseClash(): Promise<ClashRepo> {
+  const t = await makeRepo();
+  cleanups.push(t.cleanup);
+  const filler = Array.from({ length: 12 }, (_, i) => `// filler ${i}`).join('\n');
+  const oldTest = `test("base", () => {});\ntest("old", () => {});\n${filler}\n`;
+  await t.write('f.txt', 'header\n');
+  await t.write('test/x.test.ts', oldTest);
+  const oldBase = await t.commitAll('old base');
+  await t.checkout('main');
+  await t.repo.git(['checkout', '--quiet', '-b', 'a', oldBase]);
+  await t.write('f.txt', 'header\nA1\n');
+  await t.write('test/x.test.ts', `${oldTest}test("a", () => {});\n`);
+  const aSha = await t.commitAll('a');
+
+  await t.checkout('main');
+  await t.write('test/x.test.ts', `test("base", () => {});\n${filler}\n`);
+  const baseSha = await t.commitAll('new base');
+  await t.repo.git(['checkout', '--quiet', '-b', 'b', baseSha]);
+  await t.write('f.txt', 'header\nB1\n');
+  const bSha = await t.commitAll('b');
+
+  return {
+    t,
+    baseSha,
+    a: { number: 1704, title: 'Add A', sha: aSha },
+    b: { number: 1756, title: 'Add B', sha: bSha },
+  };
+}
+
 function noPushGit(repo: Repo, pushed: { sha: string }): Repo {
   return {
     dir: repo.dir,
@@ -169,31 +223,46 @@ function passedBaseChecks(sha: string): CommitChecks {
   };
 }
 
+interface FakeMendStep {
+  outcome: MendResult['outcome'];
+  retryable?: boolean;
+  answer?: string;
+  usd?: number;
+  seconds?: number;
+  tools?: Record<string, number>;
+  exitClassification?: string;
+  sessionRefused?: boolean;
+  write?: (dir: string) => Promise<void>;
+}
+
 interface FakeMend {
   mend: (input: MendInput) => Promise<MendResult>;
   calls: () => number;
+  inputs: MendInput[];
 }
 
-function makeMender(
-  behavior: (attempt: number) => { outcome: MendResult['outcome']; write?: (dir: string) => Promise<void> },
-): FakeMend {
+function makeMender(behavior: (attempt: number) => FakeMendStep): FakeMend {
   let count = 0;
+  const inputs: MendInput[] = [];
   const mend = async (input: MendInput): Promise<MendResult> => {
     count += 1;
+    inputs.push(input);
     const step = behavior(count);
     if (step.write !== undefined) await step.write(input.dir);
     return {
       outcome: step.outcome,
-      retryable: false,
-      answer: '',
-      usd: 0.01,
-      seconds: 1,
+      retryable: step.retryable ?? false,
+      answer: step.answer ?? '',
+      usd: step.usd ?? 0.01,
+      seconds: step.seconds ?? 1,
       model: 'deepseek',
       exit: 0,
-      tools: { calls: 1, successes: 1, errors: 0, denials: 0 },
+      tools: step.tools ?? { calls: 1, successes: 1, errors: 0, denials: 0 },
+      ...(step.exitClassification === undefined ? {} : { exitClassification: step.exitClassification }),
+      ...(step.sessionRefused === undefined ? {} : { sessionRefused: step.sessionRefused }),
     };
   };
-  return { mend, calls: () => count };
+  return { mend, calls: () => count, inputs };
 }
 
 const goodWrite = async (dir: string): Promise<void> => {
@@ -375,5 +444,204 @@ describe('repairPair', () => {
     });
 
     expect(result.outcome).not.toBe('repaired');
+  });
+
+  it('names the pair branch from the repaired tree', async () => {
+    const clash = await contentClash();
+    const mender = makeMender(() => ({ outcome: 'edited', write: goodWrite }));
+    const { ctx } = await buildContext(clash, { mend: mender });
+    const result = await repairPair(ctx, {
+      baseSha: clash.baseSha,
+      baseChecks: passedBaseChecks(clash.baseSha),
+      a: clash.a,
+      b: clash.b,
+    });
+    expect(result.outcome).toBe('repaired');
+    const tree = (await clash.t.repo.git(['rev-parse', `${result.proof!.sha}^{tree}`])).stdout.trim();
+    expect(result.proof?.branch).toBe(pairBranch(clash.baseSha, [clash.a.sha, clash.b.sha, tree]));
+  });
+
+  it('works in a temporary folder outside the run folder and removes it', async () => {
+    const clash = await contentClash();
+    const mender = makeMender(() => ({ outcome: 'edited', write: goodWrite }));
+    const { ctx } = await buildContext(clash, { mend: mender });
+    const result = await repairPair(ctx, {
+      baseSha: clash.baseSha,
+      baseChecks: passedBaseChecks(clash.baseSha),
+      a: clash.a,
+      b: clash.b,
+    });
+    expect(result.outcome).toBe('repaired');
+    const workDir = mender.inputs[0]!.dir;
+    expect(relative(ctx.runDir, workDir).startsWith('..')).toBe(true);
+    expect(workDir).toContain('first-train-repair-');
+    await expect(access(workDir)).rejects.toThrow();
+  });
+
+  it('puts session exports under the run folder and logs a refused session', async () => {
+    const clash = await contentClash();
+    const mender = makeMender(() => ({ outcome: 'edited', write: goodWrite, sessionRefused: true }));
+    const { ctx } = await buildContext(clash, { mend: mender });
+    const result = await repairPair(ctx, {
+      baseSha: clash.baseSha,
+      baseChecks: passedBaseChecks(clash.baseSha),
+      a: clash.a,
+      b: clash.b,
+    });
+    expect(result.outcome).toBe('repaired');
+    expect(mender.inputs[0]?.sessionFile).toBe(
+      join(ctx.runDir, 'sessions', '1704+1756-1.session.jsonl.gz'),
+    );
+    expect(mender.inputs[0]?.githubToken).toBe('github-token');
+    expect(ctx.ledger.entries().some((entry) => entry.kind === 'session.refused' && entry.id === '1704+1756' && entry.attempt === 1)).toBe(true);
+  });
+
+  it('logs each attempt with the answer trimmed to 500 characters', async () => {
+    const clash = await contentClash();
+    const answer = 'x'.repeat(600);
+    const mender = makeMender(() => ({
+      outcome: 'edited',
+      write: goodWrite,
+      answer,
+      seconds: 7,
+      usd: 0.25,
+      tools: { calls: 2, successes: 2, errors: 0, denials: 0 },
+    }));
+    const { ctx } = await buildContext(clash, { mend: mender });
+    await repairPair(ctx, {
+      baseSha: clash.baseSha,
+      baseChecks: passedBaseChecks(clash.baseSha),
+      a: clash.a,
+      b: clash.b,
+    });
+    const entry = ctx.ledger.entries().find((item) => item.kind === 'repair.attempt');
+    expect(entry).toMatchObject({
+      id: '1704+1756',
+      attempt: 1,
+      outcome: 'accepted',
+      seconds: 7,
+      usd: 0.25,
+      tools: { calls: 2, successes: 2, errors: 0, denials: 0 },
+      files: ['f.txt'],
+      findings: [],
+    });
+    expect(String(entry?.answer)).toHaveLength(500);
+  });
+
+  it('returns a retryable failure, logs the cost, and tries again on a later call', async () => {
+    const clash = await contentClash();
+    const runDir = await tempDir();
+    const ledgerFile = join(runDir, 'ledger.jsonl');
+    const mender = makeMender((attempt) =>
+      attempt === 1 ? { outcome: 'failed', retryable: true, usd: 0.4 } : { outcome: 'edited', write: goodWrite },
+    );
+    const first = await buildContext(clash, { mend: mender, runDir, ledgerFile });
+    const firstResult = await repairPair(first.ctx, {
+      baseSha: clash.baseSha,
+      baseChecks: passedBaseChecks(clash.baseSha),
+      a: clash.a,
+      b: clash.b,
+    });
+    expect(firstResult.outcome).toBe('failed');
+    expect(firstResult.retryable).toBe(true);
+    const interrupted = first.ctx.ledger.entries().find((entry) => entry.kind === 'repair.interrupted');
+    expect(interrupted).toMatchObject({ id: '1704+1756', attempt: 1, usd: 0.4 });
+    first.ctx.close();
+
+    const second = await buildContext(clash, { mend: mender, runDir, ledgerFile });
+    const secondResult = await repairPair(second.ctx, {
+      baseSha: clash.baseSha,
+      baseChecks: passedBaseChecks(clash.baseSha),
+      a: clash.a,
+      b: clash.b,
+    });
+    expect(secondResult.outcome).toBe('repaired');
+    expect(mender.calls()).toBe(2);
+    second.ctx.close();
+  });
+
+  it('marks a non-retryable failed result as not retryable', async () => {
+    const clash = await contentClash();
+    const mender = makeMender(() => ({ outcome: 'failed', retryable: false }));
+    const { ctx } = await buildContext(clash, { mend: mender });
+    const result = await repairPair(ctx, {
+      baseSha: clash.baseSha,
+      baseChecks: passedBaseChecks(clash.baseSha),
+      a: clash.a,
+      b: clash.b,
+    });
+    expect(result.outcome).toBe('failed');
+    expect(result.retryable).toBe(false);
+  });
+
+  it('turns a permission_fail into a refused attempt with asked-outside feedback', async () => {
+    const clash = await contentClash();
+    const mender = makeMender((attempt) =>
+      attempt === 1
+        ? { outcome: 'failed', exitClassification: 'permission_fail' }
+        : { outcome: 'edited', write: goodWrite },
+    );
+    const { ctx } = await buildContext(clash, { mend: mender });
+    const result = await repairPair(ctx, {
+      baseSha: clash.baseSha,
+      baseChecks: passedBaseChecks(clash.baseSha),
+      a: clash.a,
+      b: clash.b,
+    });
+    expect(result.outcome).toBe('repaired');
+    expect(result.attempts).toHaveLength(2);
+    expect(result.attempts[0]?.outcome).toBe('refused');
+    expect(result.attempts[0]?.findings[0]).toMatchObject({
+      rule: 'asked-outside',
+      detail: 'asked for something outside its folder, or for a tool it does not have',
+    });
+    expect(mender.inputs[1]?.prompt).toContain('asked-outside');
+  });
+
+  it('repairs a clean pair when failures are given, and refuses no change', async () => {
+    const clash = await cleanPair();
+    const mender = makeMender((attempt) =>
+      attempt === 1
+        ? { outcome: 'edited' }
+        : {
+            outcome: 'edited',
+            write: async (dir) => {
+              await writeFile(join(dir, 'a.txt'), 'from a\nfixed\n');
+            },
+          },
+    );
+    const { ctx } = await buildContext(clash, { mend: mender });
+    const result = await repairPair(ctx, {
+      baseSha: clash.baseSha,
+      baseChecks: passedBaseChecks(clash.baseSha),
+      a: clash.a,
+      b: clash.b,
+      failures: ['test "both together" fails'],
+    });
+    expect(result.outcome).toBe('repaired');
+    expect(result.how).toBe('tirion');
+    expect(result.attempts[0]?.findings[0]?.rule).toBe('nothing-changed');
+    expect(mender.calls()).toBe(2);
+    expect(mender.inputs[0]?.prompt).toContain('Both pull requests work alone and break together.');
+    expect(mender.inputs[0]?.prompt).toContain('test "both together" fails');
+  });
+
+  it('reads both sides from the base-merged trees, not the pull request heads', async () => {
+    const clash = await oldBaseClash();
+    const mender = makeMender(() => ({
+      outcome: 'edited',
+      write: async (dir) => {
+        await writeFile(join(dir, 'f.txt'), 'header\nA1\nB1\n');
+      },
+    }));
+    const { ctx } = await buildContext(clash, { mend: mender });
+    const result = await repairPair(ctx, {
+      baseSha: clash.baseSha,
+      baseChecks: passedBaseChecks(clash.baseSha),
+      a: clash.a,
+      b: clash.b,
+    });
+    expect(result.outcome).toBe('repaired');
+    expect(result.attempts[0]?.findings.some((finding) => finding.rule === 'lost-test-line')).toBe(false);
   });
 });

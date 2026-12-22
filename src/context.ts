@@ -1,6 +1,6 @@
 import { mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { loadConfig, type Config } from './config.js';
 import { createGitHub } from './github/http.js';
 import type { GitHub } from './github/client.js';
@@ -67,7 +67,7 @@ export async function openContext(options: ContextOptions = {}): Promise<Context
   const github = createGitHub({ token });
   const runId = options.runId ?? defaultRunId(new Date());
   const runsDir = options.runsDir ?? 'runs';
-  const runDir = join(runsDir, runId);
+  const runDir = resolve(runsDir, runId);
 
   const mirror = await openMirror(`https://github.com/${config.queue}.git`, mirrorDir(config.queue));
   await mirror.git(['config', 'gc.auto', '0']);

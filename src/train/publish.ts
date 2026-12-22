@@ -118,6 +118,34 @@ export async function publishPull(
   });
 }
 
+export async function updatePublished(
+  deps: PublishDeps,
+  input: { number: number; branch: string; base: string; title: string },
+): Promise<void> {
+  guardBranch(input.branch);
+  const title = quietForGitHub(input.title);
+
+  await effect(deps.ledger, {
+    key: `${deps.repo}:pull-title:${input.branch}:${title}`,
+    what: `set the title of pull request ${input.number} for ${input.branch}`,
+    facts: { repo: deps.repo, branch: input.branch, number: input.number, title },
+    find: async () => {
+      const pull = await deps.github.findPull(deps.repo, input.branch, input.base);
+      if (pull === null) return null;
+      if (pull.number !== input.number) {
+        throw new Error(
+          `branch ${input.branch} has open pull request ${pull.number}, not ${input.number}. Check the branch before updating.`,
+        );
+      }
+      return pull.title === title ? { number: input.number } : null;
+    },
+    act: async () => {
+      await deps.github.updatePull(deps.repo, input.number, { title });
+      return { number: input.number };
+    },
+  });
+}
+
 export async function closePublished(
   deps: PublishDeps,
   input: { number: number; branch: string; why: string; base: string },

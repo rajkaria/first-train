@@ -71,15 +71,6 @@ export function trainBranch(baseSha: string, cars: readonly Car[]): string {
   return `first-train/${shortHash(baseSha, ...cars.map((car) => car.sha))}`;
 }
 
-export function pairBranch(
-  baseSha: string,
-  shas: readonly string[],
-  attempt: number,
-): string {
-  if (!Number.isInteger(attempt) || attempt < 1) {
-    throw new Error('a pair attempt must be a whole number from 1 up');
-  }
-  const hash = shortHash(baseSha, ...shas);
-  if (attempt === 1) return `first-train/pair-${hash}`;
-  return `first-train/again-${attempt}-${hash}`;
+export function pairBranch(baseSha: string, shas: readonly string[]): string {
+  return `first-train/pair-${shortHash(baseSha, ...shas)}`;
 }

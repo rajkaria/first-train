@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import type { Context } from '../context.js';
+import type { Entry } from '../ledger/ledger.js';
 import { openMemory, pairKey } from '../crew/memory.js';
 import { resolveSha } from '../git/repo.js';
 import { gateBlameIssues, type GateIssue } from '../sonar/gate.js';
@@ -9,7 +10,7 @@ import type { CommitChecks } from './checks.js';
 import { couple, trainBranch, type Car, type Coupled } from './couple.js';
 import { locate, type Evidence, type Located } from './locate.js';
 import { againBranchName, emptyOnTop, makeProbe } from './probe.js';
-import { closePublished, type PublishDeps } from './publish.js';
+import { closePublished, updatePublished, type PublishDeps } from './publish.js';
 import { prove, type Proof } from './verify.js';
 
 export interface BoardInput {
@@ -84,6 +85,7 @@ function finish(
   state.ctx.ledger.write('train.done', {
     outcome,
     reason,
+    baseSha: state.baseSha,
     branch: ref?.branch ?? '',
     sha: ref?.sha ?? '',
     pull: ref?.pull ?? 0,
@@ -102,8 +104,42 @@ function finish(
   };
 }
 
-function done(state: State, outcome: Boarded['outcome'], reason: string, cars: Car[]): Action {
-  return { kind: 'done', result: finish(state, outcome, reason, null, cars) };
+export function lastReady(ctx: Context): Entry | null {
+  const entries = ctx.ledger.entries();
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index]!;
+    if (entry.kind === 'train.done' && entry.outcome === 'ready') return entry;
+  }
+  return null;
+}
+
+async function finishNotReady(state: State, reason: string, cars: Car[]): Promise<Boarded> {
+  const failed = state.lastProof;
+  if (failed !== null && !failed.ok && failed.pull > 0) {
+    await closePublished(publishDeps(state.ctx), {
+      number: failed.pull,
+      branch: failed.branch,
+      why: 'This train is not ready.',
+      base: state.ctx.config.base,
+    });
+  }
+  const ready = lastReady(state.ctx);
+  const readyPull = typeof ready?.pull === 'number' ? ready.pull : 0;
+  const readyBranch = typeof ready?.branch === 'string' ? ready.branch : '';
+  const readyBase = typeof ready?.baseSha === 'string' ? ready.baseSha : '';
+  if (readyPull > 0 && readyBase !== '' && readyBase !== state.baseSha) {
+    await closePublished(publishDeps(state.ctx), {
+      number: readyPull,
+      branch: readyBranch,
+      why: 'The base moved since this train was ready.',
+      base: state.ctx.config.base,
+    });
+  }
+  return finish(state, 'not-ready', reason, null, cars);
+}
+
+async function notReady(state: State, reason: string, cars: Car[]): Promise<Action> {
+  return { kind: 'done', result: await finishNotReady(state, reason, cars) };
 }
 
 function knownStale(memory: Memory, baseSha: string, car: Car): DroppedWhy | null {
@@ -130,10 +166,21 @@ function preDrop(state: State, cars: Car[]): Car[] {
   return kept;
 }
 
-function trainTitle(cars: readonly Car[]): string {
+function trainTitle(cars: readonly Car[], ready = false): string {
   const count = cars.reduce((sum, car) => sum + car.numbers.length, 0);
   const word = count === 1 ? 'pull request' : 'pull requests';
-  return `First Train: ${count} ${word}, ready together`;
+  const title = `First Train: ${count} ${word}`;
+  return ready ? `${title}, ready to merge` : title;
+}
+
+async function markReady(state: State, proof: Proof, cars: readonly Car[]): Promise<void> {
+  if (proof.pull <= 0) return;
+  await updatePublished(publishDeps(state.ctx), {
+    number: proof.pull,
+    branch: proof.branch,
+    base: state.ctx.config.base,
+    title: trainTitle(cars, true),
+  });
 }
 
 function bodyFor(state: State, cars: readonly Car[]): string {
@@ -211,15 +258,16 @@ async function reproveFlaky(
     baseChecks: state.input.baseChecks,
   });
   state.lastProof = second;
-  if (second.pull > 0) await closeOldTrains(state.ctx, second.branch);
   if (second.ok) {
+    await markReady(state, second, cars);
+    await closeOldTrains(state.ctx, second.branch);
     return {
       kind: 'done',
       result: finish(state, 'ready', 'The train is ready to merge.', second, cars),
     };
   }
   const reason = second.reasons.length > 0 ? second.reasons.join('. ') : 'The train failed again.';
-  return done(state, 'not-ready', reason, cars);
+  return notReady(state, reason, cars);
 }
 
 async function handleNewFailures(
@@ -234,7 +282,7 @@ async function handleNewFailures(
   });
   const located = await locate(cars, probe);
   if (located.kind === 'unknown') {
-    return done(state, 'not-ready', 'The checks did not finish.', cars);
+    return notReady(state, 'The checks did not finish.', cars);
   }
   if (located.kind === 'flaky') return reproveFlaky(state, cars, proof, located);
   if (located.kind === 'stale') {
@@ -295,7 +343,7 @@ async function handleNewFailures(
 
 async function handleGate(state: State, cars: Car[], proof: Proof): Promise<Action> {
   const gateReason = proof.gate?.reason ?? 'The quality gate did not pass.';
-  if (state.ctx.gate === null) return done(state, 'not-ready', gateReason, cars);
+  if (state.ctx.gate === null) return notReady(state, gateReason, cars);
   let issues: GateIssue[] = [];
   try {
     issues = await gateBlameIssues(state.ctx.gate, { pullRequest: proof.pull });
@@ -307,7 +355,7 @@ async function handleGate(state: State, cars: Car[], proof: Proof): Promise<Acti
     cars,
     issues,
   });
-  if (blamed.car === null) return done(state, 'not-ready', gateReason, cars);
+  if (blamed.car === null) return notReady(state, gateReason, cars);
   recordDrop(state, blamed.car, { kind: 'gate', issues: blamed.issues });
   return { kind: 'retry', cars: cars.filter((car) => car.id !== blamed.car!.id) };
 }
@@ -335,15 +383,16 @@ async function step(state: State, cars: Car[]): Promise<Action> {
     baseChecks: state.input.baseChecks,
   });
   state.lastProof = proof;
-  if (proof.pull > 0) await closeOldTrains(state.ctx, proof.branch);
   if (proof.ok) {
+    await markReady(state, proof, boarded);
+    await closeOldTrains(state.ctx, proof.branch);
     return {
       kind: 'done',
       result: finish(state, 'ready', 'The train is ready to merge.', proof, boarded),
     };
   }
   if (!proof.checks.finished || proof.verdict.unfinished.length > 0) {
-    return done(state, 'not-ready', 'The checks did not finish.', boarded);
+    return notReady(state, 'The checks did not finish.', boarded);
   }
   if (proof.verdict.newFailures.length > 0) {
     return handleNewFailures(state, boarded, proof);
@@ -353,7 +402,7 @@ async function step(state: State, cars: Car[]): Promise<Action> {
   }
   const reason =
     proof.gate?.reason ?? (proof.reasons.length > 0 ? proof.reasons.join('. ') : 'The train is not ready.');
-  return done(state, 'not-ready', reason, boarded);
+  return notReady(state, reason, boarded);
 }
 
 export async function board(
@@ -381,13 +430,7 @@ export async function board(
     if (action.kind === 'done') return action.result;
     cars = action.cars;
   }
-  return finish(
-    state,
-    'not-ready',
-    `The train was still not ready after ${maxTries} tries.`,
-    null,
-    cars,
-  );
+  return finishNotReady(state, `The train was still not ready after ${maxTries} tries.`, cars);
 }
 
 export async function closeOldTrains(ctx: Context, keepBranch: string): Promise<void> {

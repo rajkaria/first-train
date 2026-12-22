@@ -146,6 +146,10 @@ export function createFakeGitHub(seed?: number): FakeGitHub {
       return { total: matching.length, pulls: matching.slice(0, options.limit) };
     }),
 
+    pullRequest: wrap('pullRequest', async (_repo: string, number: number) =>
+      state.pulls.find((pull) => pull.number === number) ?? null,
+    ),
+
     branchSha: wrap('branchSha', async (repo: string, branch: string) => state.shas[`${repo}:${branch}`] ?? null),
 
     findPull: wrap('findPull', async (_repo: string, headBranch: string, base: string) => {
@@ -169,6 +173,14 @@ export function createFakeGitHub(seed?: number): FakeGitHub {
     closePull: wrap('closePull', async (_repo: string, number: number) => {
       const index = state.owned.findIndex((owned) => owned.pull.number === number);
       if (index >= 0) state.owned.splice(index, 1);
+    }),
+
+    updatePull: wrap('updatePull', async (_repo: string, number: number, pull: { title?: string; body?: string }) => {
+      const entry = state.owned.find((owned) => owned.pull.number === number);
+      if (entry) {
+        if (pull.title !== undefined) entry.pull.title = pull.title;
+        if (pull.body !== undefined) entry.pull.body = pull.body;
+      }
     }),
 
     updatePullBody: wrap('updatePullBody', async (_repo: string, number: number, body: string) => {

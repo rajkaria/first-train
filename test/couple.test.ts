@@ -163,10 +163,10 @@ describe('branch names', () => {
     expect(trainBranch('c'.repeat(40), cars)).toBe(train);
     expect(train).not.toBe(trainBranch('d'.repeat(40), cars));
 
-    const pair = pairBranch('c'.repeat(40), ['a'.repeat(40), 'b'.repeat(40)], 1);
+    const pair = pairBranch('c'.repeat(40), ['a'.repeat(40), 'b'.repeat(40), 'e'.repeat(40)]);
     expect(pair).toMatch(/^first-train\/pair-[a-z0-9]+$/);
-    const again = pairBranch('c'.repeat(40), ['a'.repeat(40), 'b'.repeat(40)], 2);
-    expect(again).toMatch(/^first-train\/again-2-[a-z0-9]+$/);
-    expect(pair).not.toBe(again);
+    const other = pairBranch('c'.repeat(40), ['a'.repeat(40), 'b'.repeat(40), 'f'.repeat(40)]);
+    expect(other).toMatch(/^first-train\/pair-[a-z0-9]+$/);
+    expect(pair).not.toBe(other);
   });
 });

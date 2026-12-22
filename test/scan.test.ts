@@ -105,6 +105,24 @@ describe('scan', () => {
     expect(text).not.toContain('... and');
   });
 
+  it('syncs the fork before fetching when syncBase is true', async () => {
+    const { source, cache } = await setup();
+    await source.write('a.txt', 'a\n');
+    await source.commitAll('base');
+    await source.repo.git(['update-ref', 'refs/pull/1/head', await source.sha('main')]);
+    const fake = createFakeGitHub();
+    fake.state.pulls = [pull(1)];
+    await scan({
+      repo: 'owner/repo',
+      github: fake.github,
+      cacheDir: cache,
+      cloneUrl: source.dir,
+      baseRepo: 'owner/repo',
+      syncBase: true,
+    });
+    expect(fake.calls.some((call) => call.method === 'syncFork')).toBe(true);
+  });
+
   it('says none clash when the queue is clean', async () => {
     const { source, cache } = await setup();
     await source.write('a.txt', 'a\n');

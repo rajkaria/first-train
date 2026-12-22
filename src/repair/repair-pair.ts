@@ -1,4 +1,5 @@
-import { rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Context } from '../context.js';
 import { commitMerge } from '../git/merge.js';
@@ -27,6 +28,7 @@ export interface AttemptFacts {
 export interface PairResult {
   id: string;
   outcome: 'repaired' | 'needs-person' | 'failed';
+  retryable: boolean;
   reason: string;
   how: 'lists' | 'tirion' | 'lists+tirion' | null;
   files: string[];
@@ -42,8 +44,8 @@ const MAX_ATTEMPTS = 2;
 function sideReaders(ctx: Context, clash: ClashCase): { base: Reader; a: Reader; b: Reader } {
   return {
     base: (path) => readBlob(ctx.git, clash.baseSha, path),
-    a: (path) => readBlob(ctx.git, clash.a.sha, path),
-    b: (path) => readBlob(ctx.git, clash.b.sha, path),
+    a: (path) => readBlob(ctx.git, clash.mergedA, path),
+    b: (path) => readBlob(ctx.git, clash.treeB, path),
   };
 }
 
@@ -95,8 +97,13 @@ function result(
   proof: Proof | null,
   attempts: AttemptFacts[],
   usd: number,
+  retryable = false,
 ): PairResult {
-  return { id, outcome, reason, how, files, car, proof, attempts, usd };
+  return { id, outcome, retryable, reason, how, files, car, proof, attempts, usd };
+}
+
+function emptyInspection(): Inspection {
+  return { ok: false, findings: [], kept: { a: 0, b: 0 } };
 }
 
 async function logRefused(ctx: Context, id: string, attempt: number, findings: readonly Finding[]): Promise<void> {
@@ -119,6 +126,7 @@ function previousFeedback(ctx: Context, id: string): string {
 
 interface Accepted {
   outcome: 'repaired' | 'refused' | 'failed';
+  retryable: boolean;
   reason: string;
   proof: Proof | null;
   car: Car | null;
@@ -135,7 +143,7 @@ async function acceptAndProve(
 ): Promise<Accepted> {
   const date = await committerDate(ctx, clash.baseSha);
   const sha = await commitMerge(ctx.git, tree, [clash.mergedA, clash.b.sha], commitMessage(clash, how), date);
-  const branch = pairBranch(clash.baseSha, [clash.a.sha, clash.b.sha], 1);
+  const branch = pairBranch(clash.baseSha, [clash.a.sha, clash.b.sha, tree]);
   const files = clash.clashing.map((file) => file.path);
   const summary = how === 'lists' ? 'Code kept both lists.' : 'Tirion wrote this repair.';
 
@@ -153,6 +161,7 @@ async function acceptAndProve(
     if (isRetryable(error)) {
       return {
         outcome: 'failed',
+        retryable: true,
         reason: error instanceof Error ? error.message : 'the network was unavailable',
         proof: null,
         car: null,
@@ -164,11 +173,11 @@ async function acceptAndProve(
 
   if (proof.ok) {
     const car: Car = { id, numbers: [clash.a.number, clash.b.number], title: pairTitle(clash), sha };
-    return { outcome: 'repaired', reason: '', proof, car, feedback: '' };
+    return { outcome: 'repaired', retryable: false, reason: '', proof, car, feedback: '' };
   }
 
   if (!proof.checks.finished) {
-    return { outcome: 'failed', reason: 'the checks did not finish', proof, car: null, feedback: '' };
+    return { outcome: 'failed', retryable: false, reason: 'the checks did not finish', proof, car: null, feedback: '' };
   }
 
   let feedback = proof.verdict.newFailures
@@ -178,32 +187,50 @@ async function acceptAndProve(
   if (feedback === '' && proof.gate !== null && !proof.gate.passed) {
     feedback = (await failingGateIssues(ctx, proof.pull)).slice(0, 20).join('\n');
   }
-  return { outcome: 'refused', reason: 'the checks or the gate failed', proof, car: null, feedback };
+  return { outcome: 'refused', retryable: false, reason: 'the checks or the gate failed', proof, car: null, feedback };
 }
 
-async function run(ctx: Context, input: {
+interface RunInput {
   baseSha: string;
   baseChecks: CommitChecks;
   a: Side;
   b: Side;
-}): Promise<PairResult> {
-  const id = `${input.a.number}+${input.b.number}`;
-  const attempts: AttemptFacts[] = [];
-  let usd = 0;
+  failures?: string[];
+}
 
-  const clash = await openClash(ctx.git, { baseSha: input.baseSha, a: input.a, b: input.b });
-  const files = clash.clashing.map((file) => file.path);
-
+function protectedClash(
+  id: string,
+  clash: ClashCase,
+  files: string[],
+  attempts: AttemptFacts[],
+  usd: number,
+): PairResult | null {
   for (const file of clash.clashing) {
     const protectedReason = needsPerson([file.path]);
     if (protectedReason !== null) {
       return result(id, 'needs-person', protectedReason, null, files, null, null, attempts, usd);
     }
     if (file.kind === 'other') {
-      return result(id, 'needs-person', `the clash in ${file.path} is not a plain text edit`, null, files, null, null, attempts, usd);
+      return result(
+        id,
+        'needs-person',
+        `the clash in ${file.path} is not a plain text edit`,
+        null,
+        files,
+        null,
+        null,
+        attempts,
+        usd,
+      );
     }
   }
+  return null;
+}
 
+async function mergeListFiles(
+  ctx: Context,
+  clash: ClashCase,
+): Promise<{ listMerged: Map<string, string>; remaining: ClashFile[] }> {
   const listMerged = new Map<string, string>();
   const remaining: ClashFile[] = [];
   for (const file of clash.clashing) {
@@ -216,15 +243,22 @@ async function run(ctx: Context, input: {
       remaining.push(file);
     }
   }
+  return { listMerged, remaining };
+}
 
-  if (remaining.length === 0) {
-    return listOnly(ctx, id, clash, listMerged, files, attempts, usd, input.baseChecks);
-  }
-
-  const how: PairResult['how'] = listMerged.size > 0 ? 'lists+tirion' : 'tirion';
-
+async function runTirionAttempts(
+  ctx: Context,
+  input: RunInput,
+  clash: ClashCase,
+  listMerged: Map<string, string>,
+  how: PairResult['how'],
+  id: string,
+  files: string[],
+): Promise<PairResult> {
+  const attempts: AttemptFacts[] = [];
+  let usd = 0;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
-    const step = await mendAttempt(ctx, id, clash, listMerged, attempt);
+    const step = await mendAttempt(ctx, id, clash, listMerged, attempt, input.failures);
     usd += step.usd;
     attempts.push({
       attempt,
@@ -234,12 +268,23 @@ async function run(ctx: Context, input: {
       usd: step.usd,
       findings: step.inspection.findings,
     });
+    ctx.ledger.write('repair.attempt', {
+      id,
+      attempt,
+      outcome: step.outcome,
+      seconds: step.seconds,
+      usd: step.usd,
+      tools: step.tools,
+      files: step.files,
+      findings: step.inspection.findings,
+      answer: step.answer.slice(0, 500),
+    });
 
     if (step.outcome === 'needs-person') {
       return result(id, 'needs-person', step.reason, how, files, null, null, attempts, usd);
     }
     if (step.outcome === 'failed') {
-      return result(id, 'failed', step.reason, how, files, null, null, attempts, usd);
+      return result(id, 'failed', step.reason, how, files, null, null, attempts, usd, step.retryable);
     }
     if (step.outcome === 'accepted' && step.tree !== null) {
       const accepted = await acceptAndProve(ctx, id, clash, step.tree, input.baseChecks, 'tirion');
@@ -247,67 +292,212 @@ async function run(ctx: Context, input: {
         return result(id, 'repaired', '', how, files, accepted.car, accepted.proof, attempts, usd);
       }
       if (accepted.outcome === 'failed') {
-        return result(id, 'failed', accepted.reason, how, files, null, accepted.proof, attempts, usd);
+        return result(id, 'failed', accepted.reason, how, files, null, accepted.proof, attempts, usd, accepted.retryable);
       }
       await logRefused(ctx, id, attempt, [
         { rule: 'checks-or-gate', file: '', detail: accepted.feedback || accepted.reason },
       ]);
       continue;
     }
-
     await logRefused(ctx, id, attempt, step.inspection.findings);
   }
-
   return result(id, 'needs-person', 'both repair attempts were refused', how, files, null, null, attempts, usd);
 }
 
+async function run(ctx: Context, input: RunInput): Promise<PairResult> {
+  const id = `${input.a.number}+${input.b.number}`;
+  const clash = await openClash(ctx.git, { baseSha: input.baseSha, a: input.a, b: input.b });
+  const files = clash.clashing.map((file) => file.path);
+  const blocked = protectedClash(id, clash, files, [], 0);
+  if (blocked !== null) return blocked;
+
+  const { listMerged, remaining } = await mergeListFiles(ctx, clash);
+  const hasFailures = input.failures !== undefined && input.failures.length > 0;
+  const failuresOnly = clash.clashing.length === 0 && hasFailures;
+  if (remaining.length === 0 && !failuresOnly) {
+    return listOnly(ctx, id, clash, listMerged, files, [], 0, input.baseChecks);
+  }
+  const how: PairResult['how'] = listMerged.size > 0 ? 'lists+tirion' : 'tirion';
+  return runTirionAttempts(ctx, input, clash, listMerged, how, id, files);
+}
+
 interface MendStored {
-  outcome: 'edited' | 'needs-person' | 'failed';
+  outcome: 'edited' | 'needs-person' | 'failed' | 'refused';
   retryable: boolean;
   answer: string;
   usd: number;
   seconds: number;
   exit: number;
   tools: Record<string, number>;
+  files: string[];
   inspection: Inspection;
   tree: string | null;
 }
 
 interface MendStep {
   outcome: 'accepted' | 'needs-person' | 'failed' | 'refused';
+  retryable: boolean;
   reason: string;
   usd: number;
+  seconds: number;
+  exit: number;
+  tools: Record<string, number>;
+  answer: string;
+  files: string[];
   inspection: Inspection;
   tree: string | null;
 }
 
+interface RetryableError extends Error {
+  retryable?: boolean;
+  usd?: number;
+  seconds?: number;
+  exit?: number;
+  tools?: Record<string, number>;
+  answer?: string;
+}
+
 function mapMendStored(stored: MendStored): MendStep {
+  const base = {
+    retryable: stored.retryable,
+    usd: stored.usd,
+    seconds: stored.seconds,
+    exit: stored.exit,
+    tools: stored.tools,
+    answer: stored.answer,
+    files: stored.files,
+    inspection: stored.inspection,
+  };
   if (stored.outcome === 'needs-person') {
-    return {
-      outcome: 'needs-person',
-      reason: stored.answer || 'the model asked for a person',
-      usd: stored.usd,
-      inspection: stored.inspection,
-      tree: null,
-    };
+    return { ...base, outcome: 'needs-person', reason: stored.answer || 'the model asked for a person', tree: null };
   }
   if (stored.outcome === 'failed') {
+    return { ...base, outcome: 'failed', reason: stored.answer || 'the model failed', tree: null };
+  }
+  if (stored.outcome === 'edited' && stored.tree !== null && stored.inspection.ok) {
+    return { ...base, outcome: 'accepted', reason: '', tree: stored.tree };
+  }
+  return { ...base, outcome: 'refused', reason: findingsReason(stored.inspection.findings), tree: null };
+}
+
+const ASKED_OUTSIDE_DETAIL = 'asked for something outside its folder, or for a tool it does not have';
+
+function askedOutsideInspection(): Inspection {
+  return {
+    ok: false,
+    findings: [{ rule: 'asked-outside', file: '', detail: ASKED_OUTSIDE_DETAIL }],
+    kept: { a: 0, b: 0 },
+  };
+}
+
+function retryableThrown(result: {
+  answer: string;
+  usd: number;
+  seconds: number;
+  exit: number;
+  tools: Record<string, number>;
+}): RetryableError {
+  const error = new Error(result.answer || 'the model could not be reached; try again later') as RetryableError;
+  error.retryable = true;
+  error.usd = result.usd;
+  error.seconds = result.seconds;
+  error.exit = result.exit;
+  error.tools = result.tools;
+  error.answer = result.answer;
+  return error;
+}
+
+async function storedAttempt(
+  ctx: Context,
+  id: string,
+  attempt: number,
+  clash: ClashCase,
+  workDir: string,
+  sessionFile: string,
+  listMerged: Map<string, string>,
+  failures?: string[],
+): Promise<MendStored> {
+  await exportTree(ctx.git, clash.tree, workDir);
+  for (const [path, text] of listMerged) {
+    await writeFile(join(workDir, path), text);
+  }
+  const [diffA, diffB] = await Promise.all([
+    diffFromBase(ctx, clash.baseSha, clash.a.sha),
+    diffFromBase(ctx, clash.baseSha, clash.b.sha),
+  ]);
+  const prompt = repairPrompt({ clash, diffA, diffB, feedback: previousFeedback(ctx, id), failures });
+  const mendResult = await ctx.mend({
+    dir: workDir,
+    prompt,
+    model: ctx.config.models.repair,
+    capUsd: ctx.config.budgetUsd.repair,
+    timeoutMs: MEND_TIMEOUT_MS,
+    sessionFile,
+    modelKeys: ctx.modelKeys,
+    githubToken: ctx.token,
+  });
+  if (mendResult.sessionRefused === true) {
+    ctx.ledger.write('session.refused', { id, attempt });
+  }
+  if (mendResult.retryable) {
+    ctx.ledger.write('repair.interrupted', {
+      id,
+      attempt,
+      usd: mendResult.usd,
+      seconds: mendResult.seconds,
+      exit: mendResult.exit,
+    });
+    throw retryableThrown(mendResult);
+  }
+  const common = {
+    retryable: false,
+    answer: mendResult.answer,
+    usd: mendResult.usd,
+    seconds: mendResult.seconds,
+    exit: mendResult.exit,
+    tools: mendResult.tools,
+  };
+  if (mendResult.exitClassification === 'permission_fail') {
     return {
-      outcome: 'failed',
-      reason: stored.answer || (stored.retryable ? 'the model could not be reached' : 'the model failed'),
-      usd: stored.usd,
-      inspection: stored.inspection,
+      ...common,
+      outcome: 'refused',
+      files: [],
+      inspection: askedOutsideInspection(),
       tree: null,
     };
   }
-  if (stored.tree !== null && stored.inspection.ok) {
-    return { outcome: 'accepted', reason: '', usd: stored.usd, inspection: stored.inspection, tree: stored.tree };
+  const back = await readBack(ctx.git, clash.tree, workDir);
+  const inspection = await inspectRepair(ctx.git, {
+    clash,
+    before: beforeReader(ctx, clash),
+    sides: sideReaders(ctx, clash),
+    readBack: back,
+  });
+  let tree: string | null = null;
+  if (mendResult.outcome === 'edited' && inspection.ok) {
+    tree = await writeTree(ctx.git, clash.tree, back.changed);
   }
   return {
-    outcome: 'refused',
-    reason: findingsReason(stored.inspection.findings),
-    usd: stored.usd,
-    inspection: stored.inspection,
+    ...common,
+    outcome: mendResult.outcome,
+    files: back.changed.map((file) => file.path),
+    inspection,
+    tree,
+  };
+}
+
+function failedStep(error: RetryableError): MendStep {
+  return {
+    outcome: 'failed',
+    retryable: true,
+    reason: error.message,
+    usd: error.usd ?? 0,
+    seconds: error.seconds ?? 0,
+    exit: error.exit ?? 0,
+    tools: error.tools ?? {},
+    answer: error.answer ?? '',
+    files: [],
+    inspection: emptyInspection(),
     tree: null,
   };
 }
@@ -318,62 +508,23 @@ async function mendAttempt(
   clash: ClashCase,
   listMerged: Map<string, string>,
   attempt: number,
+  failures?: string[],
 ): Promise<MendStep> {
-  const workDir = join(ctx.runDir, 'work', `${id}-${attempt}`);
-  const sessionFile = join(ctx.runDir, 'work', `${id}-${attempt}.session.jsonl`);
-  const key = `mend:${shortHash(clash.baseSha, clash.a.sha, clash.b.sha)}:${attempt}`;
-
+  const workDir = await mkdtemp(join(tmpdir(), 'first-train-repair-'));
+  const sessionFile = join(ctx.runDir, 'sessions', `${id}-${attempt}.session.jsonl.gz`);
+  const key = `mend:${shortHash(clash.baseSha, clash.a.sha, clash.b.sha, clash.tree, ...(failures ?? []))}:${attempt}`;
   try {
     const stored = await effect<MendStored>(ctx.ledger, {
       key,
       what: `repair ${id} with Tirion, attempt ${attempt}`,
       facts: { id, attempt },
       find: async () => null,
-      act: async () => {
-        await exportTree(ctx.git, clash.tree, workDir);
-        for (const [path, text] of listMerged) {
-          await writeFile(join(workDir, path), text);
-        }
-        const [diffA, diffB] = await Promise.all([
-          diffFromBase(ctx, clash.baseSha, clash.a.sha),
-          diffFromBase(ctx, clash.baseSha, clash.b.sha),
-        ]);
-        const prompt = repairPrompt({ clash, diffA, diffB, feedback: previousFeedback(ctx, id) });
-        const mendResult = await ctx.mend({
-          dir: workDir,
-          prompt,
-          model: ctx.config.models.repair,
-          capUsd: ctx.config.budgetUsd.repair,
-          timeoutMs: MEND_TIMEOUT_MS,
-          stateDir: ctx.runDir,
-          sessionFile,
-          modelKeys: ctx.modelKeys,
-        });
-        const back = await readBack(ctx.git, clash.tree, workDir);
-        const inspection = await inspectRepair(ctx.git, {
-          clash,
-          before: beforeReader(ctx, clash),
-          sides: sideReaders(ctx, clash),
-          readBack: back,
-        });
-        let tree: string | null = null;
-        if (mendResult.outcome === 'edited' && inspection.ok) {
-          tree = await writeTree(ctx.git, clash.tree, back.changed);
-        }
-        return {
-          outcome: mendResult.outcome,
-          retryable: mendResult.retryable,
-          answer: mendResult.answer,
-          usd: mendResult.usd,
-          seconds: mendResult.seconds,
-          exit: mendResult.exit,
-          tools: mendResult.tools,
-          inspection,
-          tree,
-        };
-      },
+      act: () => storedAttempt(ctx, id, attempt, clash, workDir, sessionFile, listMerged, failures),
     });
     return mapMendStored(stored);
+  } catch (error) {
+    if (isRetryable(error)) return failedStep(error as RetryableError);
+    throw error;
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
@@ -389,9 +540,9 @@ async function listOnly(
   usd: number,
   baseChecks: CommitChecks,
 ): Promise<PairResult> {
-  const workDir = join(ctx.runDir, 'work', id);
-  await exportTree(ctx.git, clash.tree, workDir);
+  const workDir = await mkdtemp(join(tmpdir(), 'first-train-repair-'));
   try {
+    await exportTree(ctx.git, clash.tree, workDir);
     for (const [path, text] of listMerged) {
       await writeFile(join(workDir, path), text);
     }
@@ -410,7 +561,7 @@ async function listOnly(
     if (accepted.outcome === 'repaired') {
       return result(id, 'repaired', '', 'lists', files, accepted.car, accepted.proof, attempts, usd);
     }
-    return result(id, 'failed', accepted.reason, 'lists', files, null, accepted.proof, attempts, usd);
+    return result(id, 'failed', accepted.reason, 'lists', files, null, accepted.proof, attempts, usd, accepted.retryable);
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
@@ -425,6 +576,7 @@ function logDone(ctx: Context, outcome: PairResult): void {
   ctx.ledger.write('repair.done', {
     id: outcome.id,
     outcome: outcome.outcome,
+    retryable: outcome.retryable,
     reason: stripText(outcome.reason),
     how: outcome.how,
     files: outcome.files,
@@ -450,7 +602,7 @@ function logDone(ctx: Context, outcome: PairResult): void {
 
 export async function repairPair(
   ctx: Context,
-  input: { baseSha: string; baseChecks: CommitChecks; a: Side; b: Side },
+  input: { baseSha: string; baseChecks: CommitChecks; a: Side; b: Side; failures?: string[] },
 ): Promise<PairResult> {
   const outcome = await run(ctx, input);
   logDone(ctx, outcome);
