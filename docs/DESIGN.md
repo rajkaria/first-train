@@ -1,0 +1,145 @@
+# How First Train is put together
+
+This is the contract between the modules. Code that disagrees with it is wrong, or this file is out of date.
+
+## Words
+
+| Word | Meaning |
+|---|---|
+| queue | The open pull requests of the repo we read |
+| car | One pull request on the train, or one repaired pair that travels as a unit |
+| train | One branch: the base branch plus one merge commit per car |
+| clash | Two cars that each merge into the base, but not both |
+| base | The branch trains are built on, normally `main` |
+| pair branch | The base plus two clashing pull requests plus the repair |
+
+## Rules that never bend
+
+1. Never push to the base branch. Never push to a contributor's branch. Never comment on, label or close somebody else's pull request.
+2. The machine that runs First Train never installs, builds, imports or runs code from a pull request. That happens only in GitHub Actions, with a read-only token and no secrets.
+3. Anything that is not a clear pass is not a pass. Pending, missing, timed out, wrong commit and errored all count as "not passed".
+4. No agent can overrule a code check. An agent proposes, code decides.
+5. Every action on the outside world is written to the ledger before and after, and is looked up by name before it is created.
+6. Generated text sent to GitHub never contains `owner/repo#123`, a link to the upstream repo, or an `@name`. GitHub would post it on that person's page.
+7. Titles, diffs, logs and branch names are untrusted text. They are passed to `git` and `gh` as arguments, never through a shell, and to models as quoted data.
+
+## Source layout
+
+TypeScript, ES modules, Node 22.18 or later, no runtime dependency except `@future-agi/omega-core`. Strict compiler settings. Imports end in `.js`. No classes unless state needs one. Files stay under about 250 lines.
+
+```
+src/
+  types.ts               shared types, no logic
+  cli.ts                 argument parsing and commands
+  config.ts              load and validate first-train.config.json
+  util/run.ts            run a program with arguments, never a shell
+  util/pool.ts           run async work with a limit
+  util/text.ts           clean text before it is sent to GitHub, shorten, hash
+  github/client.ts       the GitHub interface
+  github/http.ts         the real one, on fetch
+  github/fake.ts         in-memory one for tests and the drill
+  git/repo.ts            mirror clone, fetch, read objects
+  git/merge.ts           test merges with git merge-tree, commits with git commit-tree
+  queue/scout.ts         which pull requests are ready, and why the others are not
+  queue/map.ts           the clash map
+  queue/select.ts        choose cars that do not clash
+  ledger/ledger.ts       append-only log
+  ledger/effects.ts      do an outside action once
+  train/...              couple, checks, baseline, locate, crosstest
+  repair/...             mender, inspect, listmerge
+  sonar/...              gate, issues
+  crew/...               Omega agents, workflow, checkpoint, memory, night
+  report/...             facts, html, markdown
+  drill/drill.ts         offline restart test
+```
+
+## Shared types (`src/types.ts`)
+
+```ts
+export type CheckState = 'passed' | 'failed' | 'pending' | 'none';
+
+export interface PullRequest {
+  number: number;
+  title: string;
+  author: string;            // login, '' when the account is gone
+  headSha: string;
+  baseRef: string;
+  createdAt: string;         // ISO
+  updatedAt: string;         // ISO
+  isDraft: boolean;
+  mergeable: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
+  checks: CheckState;
+  approved: boolean;
+  additions: number;
+  deletions: number;
+  url: string;
+}
+
+export interface Clash { a: number; b: number; files: string[] }   // a < b
+
+export interface ScanResult {
+  repo: string;
+  base: string;
+  baseSha: string;
+  scannedAt: string;
+  open: number;              // open pull requests in the repo
+  read: number;              // how many of them we read (limit)
+  ready: PullRequest[];
+  notReady: { number: number; reason: string }[];
+  clashesWithBase: number[]; // ready by GitHub's word, but do not merge into base here
+  pairsTested: number;
+  clashes: Clash[];
+  train: number[];           // a set with no clash between any two
+}
+```
+
+## Git
+
+- A bare mirror per repo lives in `~/.cache/first-train/<owner>__<repo>.git`, or under `FIRST_TRAIN_CACHE`.
+- Every git call sets `core.hooksPath=/dev/null` and `GIT_TERMINAL_PROMPT=0`, and passes values as arguments. A value from outside never starts with `-`.
+- Pull request heads are fetched by `refs/pull/<n>/head` into `refs/first-train/pr/<n>`. After the fetch the sha is compared with the one GitHub reported.
+- A test merge is `git merge-tree --write-tree`. Exit 0 is clean, 1 is a clash, anything else is an error and is thrown, never treated as clean or as a clash.
+- To test a pair: merge A into the base, write that as an unreferenced commit, then test-merge B into it.
+
+## Ledger
+
+`runs/<id>/ledger.jsonl`. One JSON object per line: `{ seq, at, run, kind, ...facts }`. `seq` rises by one. A half-written last line after a crash is cut off and noted with a `ledger.repaired` line. Nothing is ever edited or removed.
+
+`effect(ledger, { key, facts, find, act })`:
+
+1. `done` already in the ledger for `key`: return its result.
+2. Write `intent`.
+3. `find()`: does it exist already? If yes, write `done` with `found: true`.
+4. Otherwise `act()`, then write `done` with `found: false`.
+
+If `act` throws, write `failed` and throw again. A later call may try again and starts at step 2.
+
+## Names come from content
+
+- Train branch: `first-train/<first 12 of sha256(base sha + car shas in order)>`
+- Pair branch: `first-train/pair-<12>`
+- A second or third run of the same commit: `first-train/again-<n>-<12>`
+
+So a restart finds what it already made.
+
+## Checks
+
+`first-train init` writes `.github/workflows/first-train-checks.yml` on the base branch. It runs on a push to any `first-train/**` branch, with `permissions: contents: read`, no secrets and no cache writes. So pushing a branch is what starts the checks, and the run belongs to that exact commit. Pull requests that change `.github/` never board, so a pull request cannot change the workflow that checks it.
+
+Each check in the config is one job, named after the check. A job may upload a test report. The report is written by code from the pull request, so it is read as untrusted data: size limit, parsed as JSON, never run.
+
+`readChecks(sha)` returns for each check: `passed`, `failed` (with the names of failing tests when the report gives them) or `unfinished`. A check with no job is `unfinished`.
+
+**New failures only.** The same checks run on the plain base. A commit is `ok` when every check finished and nothing fails that did not already fail on the base. Without test names the whole check counts as one test.
+
+## Quality gate
+
+SonarQube Cloud analyses pull requests to the main branch by itself. The gate is read from its API, and counts only when all of these hold: the analysis names the exact commit we pushed, its status is `OK`, and the analysis finished after the push. Everything else is "not passed", with the reason.
+
+## Repair
+
+1. Export the merge of A and B, conflict markers included, to a plain folder with no `.git` and none of the agent instruction files. Tirion works only there.
+2. Tirion may edit the files that clash and other files A or B already changed. It gets no shell, no web and no key except its model key.
+3. Code compares the folder with the export. The Inspector then accepts or refuses. Its rules are in `src/repair/inspect.ts`, and an agent cannot change its answer.
+4. The result becomes one merge commit with both authors' commits as parents. It is pushed as a pair branch, checked, and put through the gate.
+5. Two attempts. Then the pair goes to a person, with the evidence.

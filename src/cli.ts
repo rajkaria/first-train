@@ -1,0 +1,66 @@
+#!/usr/bin/env node
+import { readFileSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { dirname, join } from 'node:path';
+import { runScanCommand, USAGE, UsageError } from './commands/scan.js';
+
+export interface CliIo {
+  stdout: (text: string) => void;
+  stderr: (text: string) => void;
+  isTTY: boolean;
+  env?: NodeJS.ProcessEnv;
+  readToken?: () => Promise<string | null>;
+}
+
+function version(): string {
+  try {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const file = join(here, '..', 'package.json');
+    const data = JSON.parse(readFileSync(file, 'utf8')) as { version?: string };
+    return data.version ?? '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+}
+
+export async function runCli(argv: readonly string[], io: CliIo): Promise<number> {
+  const [command, ...rest] = argv;
+  try {
+    if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+      if (command === undefined) {
+        io.stderr(`${USAGE}\n`);
+        return 2;
+      }
+      io.stdout(`${USAGE}\n`);
+      return 0;
+    }
+    if (command === '--version' || command === '-v') {
+      io.stdout(`${version()}\n`);
+      return 0;
+    }
+    if (command === 'scan') {
+      return await runScanCommand(rest, io);
+    }
+    throw new UsageError(`unknown command "${command}". Run first-train help.`);
+  } catch (error) {
+    if (error instanceof UsageError) {
+      io.stderr(`${error.message}\n${USAGE}\n`);
+      return 2;
+    }
+    const debug = (io.env ?? process.env).FIRST_TRAIN_DEBUG;
+    const message = error instanceof Error ? error.message : String(error);
+    io.stderr(debug && error instanceof Error && error.stack ? `${error.stack}\n` : `${message}\n`);
+    return 1;
+  }
+}
+
+const direct = process.argv[1] !== undefined && pathToFileURL(process.argv[1]).href === import.meta.url;
+if (direct) {
+  void runCli(process.argv.slice(2), {
+    stdout: (text) => process.stdout.write(text),
+    stderr: (text) => process.stderr.write(text),
+    isTTY: process.stderr.isTTY === true,
+  }).then((code) => {
+    process.exitCode = code;
+  });
+}

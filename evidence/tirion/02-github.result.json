@@ -1,0 +1,17 @@
+{
+  "task": "02-github",
+  "model": "deepseek-v4-pro",
+  "exit": 75,
+  "startedAt": "2026-12-22T10:55:16.026Z",
+  "seconds": 575,
+  "usd": 0.119892,
+  "inputTokens": 607444,
+  "outputTokens": 46979,
+  "tools": {
+    "calls": 25,
+    "successes": 23,
+    "errors": 2,
+    "denials": 0
+  },
+  "error": "Couldn't reach the provider after retrying: error sending request for url (https://api.deepseek.com/v1/chat/completions): dns error: failed to lookup address information: nodename nor servname provided, or not known; gave up after 7 reconnect attempts over 72s · check your connection, then try again"
+}
