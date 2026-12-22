@@ -9,7 +9,8 @@ import { writeKeyed } from '../ledger/keys.js';
 import { needsPerson } from '../queue/scout.js';
 import { pairBody } from '../train/body.js';
 import { pairBranch, type Car } from '../train/couple.js';
-import { prove, failingGateIssues, type Proof } from '../train/verify.js';
+import { prove, failingGateIssues, gateNoAnswer, type Proof } from '../train/verify.js';
+import { SONAR_NO_ANSWER } from '../train/ask-again.js';
 import { blameCars, formatIssue, type BlamedCar } from '../train/blame.js';
 import { duplicationLimit, gateBlameIssues, type GateIssue } from '../sonar/gate.js';
 import type { CommitChecks } from '../train/checks.js';
@@ -287,12 +288,16 @@ async function acceptAndProve(
   }
 
   if (proof.ok) {
-    const car: Car = { id, numbers: [clash.a.number, clash.b.number], title: pairTitle(clash), sha };
+    const car: Car = { id, numbers: [clash.a.number, clash.b.number], title: pairTitle(clash), sha: proof.sha };
     return { outcome: 'repaired', retryable: false, reason: '', proof, car, feedback: '' };
   }
 
   if (!proof.checks.finished) {
     return { outcome: 'failed', retryable: false, reason: 'the checks did not finish', proof, car: null, feedback: '' };
+  }
+
+  if (proof.verdict.ok && gateNoAnswer(proof.gate)) {
+    return { outcome: 'failed', retryable: true, reason: SONAR_NO_ANSWER, proof, car: null, feedback: '' };
   }
 
   const gateFailed = proof.gate !== null && !proof.gate.passed;

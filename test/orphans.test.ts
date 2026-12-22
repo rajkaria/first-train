@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -41,6 +41,18 @@ function launchScript(): string {
   return join(process.cwd(), 'dist', 'repair', 'launch.js');
 }
 
+async function standinTirion(script: string): Promise<string> {
+  const dir = await tempDir('first-train-tirion-');
+  const file = join(dir, 'tirion');
+  await writeFile(file, `#!/usr/bin/env node\n${script}\n`);
+  await chmod(file, 0o755);
+  return file;
+}
+
+function launchJob(program: string, args: string[] = []): string {
+  return JSON.stringify({ program, args });
+}
+
 async function childRecord(childrenDir: string): Promise<{ pid: number; start: string; command: string } | null> {
   try {
     const names = await readdir(childrenDir);
@@ -61,20 +73,18 @@ describe('children files and orphans', () => {
     const root = await tempDir();
     const childrenDir = join(root, 'run', 'children');
     const workDir = await tempDir('first-train-repair-');
-    const launched = spawn(
-      process.execPath,
-      [launchScript(), process.execPath, '-e', 'setInterval(() => {}, 1000)'],
-      {
-        detached: true,
-        stdio: 'ignore',
-        env: {
-          ...process.env,
-          FIRST_TRAIN_CHILDREN_DIR: childrenDir,
-          FIRST_TRAIN_CHILD_DIR: workDir,
-          FIRST_TRAIN_CHILD_PAIR: '10+20',
-        },
+    const program = await standinTirion('setInterval(() => {}, 1000);');
+    const launched = spawn(process.execPath, [launchScript()], {
+      detached: true,
+      stdio: 'ignore',
+      env: {
+        ...process.env,
+        FIRST_TRAIN_CHILDREN_DIR: childrenDir,
+        FIRST_TRAIN_CHILD_DIR: workDir,
+        FIRST_TRAIN_CHILD_PAIR: '10+20',
+        FIRST_TRAIN_LAUNCH_JOB: launchJob(program),
       },
-    );
+    });
     spawned.push(launched);
     const record = await waitFor(async () => (await childRecord(childrenDir)) !== null, 2000);
     expect(record).toBe(true);
@@ -96,22 +106,20 @@ describe('children files and orphans', () => {
     const childrenDir = join(root, 'run', 'children');
     const workDir = await tempDir('first-train-repair-');
     const pidFile = join(root, 'standin.pid');
-    const standin = join(root, 'standin.mjs');
-    await writeFile(
-      standin,
-      "import { writeFileSync } from 'node:fs';\nwriteFileSync(process.argv[2], String(process.pid));\nsetInterval(() => {}, 1000);\n",
+    const standin = await standinTirion(
+      `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(pidFile)}, String(process.pid));\nsetInterval(() => {}, 1000);`,
     );
     const parentScript = join(root, 'parent.mjs');
     await writeFile(
       parentScript,
       [
         "import { spawn } from 'node:child_process';",
-        'const [launch, standin, pidFile] = process.argv.slice(2);',
-        "spawn(process.execPath, [launch, process.execPath, standin, pidFile], { stdio: 'ignore', env: process.env });",
+        'const [launch, job] = process.argv.slice(2);',
+        "spawn(process.execPath, [launch], { stdio: 'ignore', env: { ...process.env, FIRST_TRAIN_LAUNCH_JOB: job } });",
         'setInterval(() => {}, 1000);',
       ].join('\n'),
     );
-    const parent = spawn(process.execPath, [parentScript, launchScript(), standin, pidFile], {
+    const parent = spawn(process.execPath, [parentScript, launchScript(), launchJob(standin)], {
       stdio: 'ignore',
       env: {
         ...process.env,

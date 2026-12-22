@@ -64,6 +64,7 @@ function finishState(ctx: Context, state: RoundState): RoundState {
     ...state,
     outcome: waiting ? 'waiting' : board?.outcome ?? state.outcome,
     reason: waiting ? state.reason : board?.reason ?? state.reason,
+    retryable: waiting ? false : board?.retryable ?? false,
     branch: waiting ? '' : board?.branch ?? '',
     sha: waiting ? '' : board?.sha ?? '',
     pull: waiting ? 0 : board?.pull ?? 0,
@@ -97,6 +98,7 @@ function recordDone(ctx: Context, state: RoundState): void {
   ctx.ledger.write('round.done', {
     outcome: state.outcome,
     reason: state.reason,
+    retryable: state.retryable,
     baseSha: state.baseSha,
     heads: state.heads,
     branch: state.branch,

@@ -102,6 +102,7 @@ export interface MendState {
 export interface BoardState {
   outcome: string;
   reason: string;
+  retryable: boolean;
   cars: RoundCar[];
   dropped: unknown[];
   tries: number;
@@ -134,6 +135,7 @@ export interface RoundState {
   mend: MendState | null;
   board: BoardState | null;
   outcome: string;
+  retryable: boolean;
   branch: string;
   sha: string;
   pull: number;
@@ -151,6 +153,7 @@ export interface RoundState {
 export interface RoundResult {
   outcome: string;
   reason: string;
+  retryable: boolean;
   baseSha: string;
   heads: Record<string, string>;
   left: number;
@@ -206,6 +209,7 @@ export function emptyState(): RoundState {
     mend: null,
     board: null,
     outcome: '',
+    retryable: false,
     branch: '',
     sha: '',
     pull: 0,
@@ -244,6 +248,7 @@ export function resultFromState(state: RoundState): RoundResult {
   return {
     outcome: state.outcome,
     reason: state.reason,
+    retryable: state.retryable,
     baseSha: state.baseSha,
     heads: state.heads,
     left: state.left,

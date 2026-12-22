@@ -1,6 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { basename, isAbsolute, join } from 'node:path';
 
 interface ChildFile {
   pid: number;
@@ -10,10 +10,47 @@ interface ChildFile {
   command: string;
 }
 
+interface LaunchJob {
+  program: string;
+  args: string[];
+}
+
+const BOOLEAN_FLAGS = new Set(['--no-subagents', '--no-memory-auto-save', '--in-process']);
+const DENIED_TOOLS = [
+  'shell',
+  'write_stdin',
+  'webfetch',
+  'websearch',
+  'github_read',
+  'mcp__*',
+  'browser_*',
+  'computer_*',
+  'publish_pr_review',
+  'delegate*',
+  'explore',
+  'session_*',
+  'monitor',
+];
+
+function oneOf(values: readonly string[]): (value: string) => boolean {
+  return (value) => values.includes(value);
+}
+
+const VALUED_FLAGS: Record<string, (value: string) => boolean> = {
+  '--prompt': oneOf(['-']),
+  '--format': oneOf(['result-json']),
+  '--timeout': (value) => /^[1-9][0-9]*$/.test(value),
+  '--access': oneOf(['workspace']),
+  '--prompt-permission-mode': oneOf(['fail-on-ask']),
+  '--reasoning-effort': oneOf(['low']),
+  '-C': (value) => isAbsolute(value),
+  '--deny-tool': oneOf(DENIED_TOOLS),
+};
+
 function psField(pid: number, field: string, wide: boolean): string {
   const args = [...(wide ? ['-ww'] : []), '-o', `${field}=`, '-p', String(pid)];
   const result = spawnSync('/bin/ps', args, { encoding: 'utf8' });
-  return result.stdout.trim();
+  return (result.stdout ?? '').trim();
 }
 
 function exitCodeFor(signal: NodeJS.Signals): number {
@@ -38,13 +75,75 @@ function writeChildFile(file: string): void {
   writeFileSync(file, JSON.stringify(record));
 }
 
-const program = process.argv[2];
-const args = process.argv.slice(3);
-if (program === undefined) {
-  process.stderr.write('usage: launch.js <program> [args...]\n');
+function refuse(message: string): never {
+  process.stderr.write(`${message}\n`);
   process.exit(2);
 }
 
+function checkProgram(value: unknown): string {
+  if (typeof value !== 'string' || value === '') refuse('The launch job needs a program path.');
+  if (!isAbsolute(value)) refuse(`The launch program must be an absolute path, not ${value}.`);
+  if (basename(value) !== 'tirion') refuse(`The launch program must be named tirion, not ${basename(value)}.`);
+  try {
+    if (!statSync(value).isFile()) refuse(`The launch program ${value} is not a file.`);
+  } catch {
+    refuse(`The launch program ${value} does not exist.`);
+  }
+  return value;
+}
+
+function checkFlag(name: string, value: string | undefined): void {
+  if (BOOLEAN_FLAGS.has(name)) {
+    if (value !== undefined) refuse(`${name} takes no value.`);
+    return;
+  }
+  const check = VALUED_FLAGS[name];
+  if (check === undefined) refuse(`The launch flag ${name} is not allowed.`);
+  if (value === undefined) refuse(`The launch flag ${name} needs a value.`);
+  if (!check(value)) refuse(`The value ${value} is not allowed for ${name}.`);
+}
+
+function checkArgs(value: unknown): string[] {
+  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
+    refuse('The launch job needs args as a list of strings.');
+  }
+  const args = value as string[];
+  for (let index = 0; index < args.length; index += 1) {
+    const name = args[index]!;
+    if (!name.startsWith('-')) refuse(`The launch argument ${name} is not a flag.`);
+    const takesValue = VALUED_FLAGS[name] !== undefined;
+    checkFlag(name, takesValue ? args[index + 1] : undefined);
+    if (takesValue) index += 1;
+  }
+  return args;
+}
+
+function readJob(): LaunchJob {
+  if (process.argv.length > 2) {
+    refuse('The launcher takes nothing from its command line. Use FIRST_TRAIN_LAUNCH_JOB.');
+  }
+  const raw = process.env.FIRST_TRAIN_LAUNCH_JOB;
+  if (raw === undefined || raw === '') refuse('The launch job is missing. Set FIRST_TRAIN_LAUNCH_JOB.');
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    refuse('The launch job is not valid JSON.');
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    refuse('The launch job must be a JSON object.');
+  }
+  const record = value as Record<string, unknown>;
+  return { program: checkProgram(record.program), args: checkArgs(record.args) };
+}
+
+function childEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  delete env.FIRST_TRAIN_LAUNCH_JOB;
+  return env;
+}
+
+const job = readJob();
 const childrenDir = process.env.FIRST_TRAIN_CHILDREN_DIR;
 let childFile = '';
 if (childrenDir !== undefined && childrenDir !== '') {
@@ -55,7 +154,7 @@ if (childrenDir !== undefined && childrenDir !== '') {
 
 let child: ChildProcess;
 try {
-  child = spawn(program, args, { stdio: ['inherit', 'inherit', 'inherit'], env: process.env });
+  child = spawn(job.program, job.args, { stdio: ['inherit', 'inherit', 'inherit'], env: childEnv() });
 } catch (error) {
   process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
   if (childFile !== '') unlinkSync(childFile);

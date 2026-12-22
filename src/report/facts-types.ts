@@ -131,6 +131,12 @@ export interface ErrorFact {
   seq: number;
 }
 
+export interface UnansweredFact {
+  id: string;
+  numbers: string[];
+  seq: number;
+}
+
 export interface Facts {
   run: string;
   queueRepo: string;
@@ -167,6 +173,7 @@ export interface Facts {
   spend: { total: number; byRole: RoleSpend[] };
   questionsToModels: number;
   errors: ErrorFact[];
+  unanswered: UnansweredFact[];
   words: { headline: string; text: string; from: string; ids?: string[]; hash?: string; why?: string } | null;
   empty: boolean;
 }

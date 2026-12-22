@@ -9,6 +9,8 @@ import { createFakeGitHub, type FakeGitHub } from '../src/github/fake.js';
 import type { Repo } from '../src/git/repo.js';
 import { openLedger } from '../src/ledger/ledger.js';
 import { gateKey, openMemory } from '../src/crew/memory.js';
+import { readFacts } from '../src/report/facts.js';
+import { renderMarkdown } from '../src/report/markdown.js';
 import { repairPair } from '../src/repair/repair-pair.js';
 import type { MendInput, MendResult } from '../src/repair/mender.js';
 import type { GateDeps } from '../src/sonar/gate.js';
@@ -847,5 +849,142 @@ describe('repairPair', () => {
     expect(entries.filter((entry) => entry.kind === 'repair.done')).toHaveLength(1);
     expect(typeof entries.find((entry) => entry.kind === 'repair.attempt')?.key).toBe('string');
     expect(typeof entries.find((entry) => entry.kind === 'repair.done')?.key).toBe('string');
+  });
+
+  it('asks SonarQube again with one empty commit and proves the new commit', async () => {
+    const clash = await contentClash();
+    const mender = makeMender(() => ({ outcome: 'edited', write: goodWrite }));
+    let silentSha = '';
+    const { ctx } = await buildContext(clash, {
+      mend: mender,
+      makeGateFetch: (pushed) =>
+        (async (input: string | URL | Request) => {
+          const url = String(input);
+          if (url.includes('/api/project_pull_requests/list')) {
+            if (silentSha === '') silentSha = pushed.sha;
+            const answered = pushed.sha !== '' && pushed.sha !== silentSha;
+            return new Response(
+              JSON.stringify({
+                pullRequests: answered
+                  ? [{ key: '1', analysisDate: '2024-01-01T00:00:00+0000', commit: { sha: pushed.sha }, status: { qualityGateStatus: 'OK' } }]
+                  : [],
+              }),
+              { status: 200 },
+            );
+          }
+          return new Response(JSON.stringify({ issues: [] }), { status: 200 });
+        }) as typeof fetch,
+    });
+
+    const result = await repairPair(ctx, {
+      baseSha: clash.baseSha,
+      baseChecks: passedBaseChecks(clash.baseSha),
+      a: clash.a,
+      b: clash.b,
+    });
+
+    expect(result.outcome).toBe('repaired');
+    expect(mender.calls()).toBe(1);
+    const asked = ctx.ledger.entries().filter((entry) => entry.kind === 'gate.asked-again');
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({ branch: result.proof?.branch });
+    expect(asked[0]?.old).not.toBe(asked[0]?.new);
+    expect(result.proof?.sha).toBe(asked[0]?.new);
+    expect(result.car?.sha).toBe(result.proof?.sha);
+    expect(String(asked[0]?.old)).not.toBe(result.proof?.sha);
+  });
+
+  it('ends retryable with no blame or memory when SonarQube stays silent', async () => {
+    const clash = await contentClash();
+    const root = await tempDir();
+    const runDir = join(root, 'run');
+    await mkdir(runDir, { recursive: true });
+    const ledgerFile = join(runDir, 'ledger.jsonl');
+    const mender = makeMender(() => ({ outcome: 'edited', write: goodWrite }));
+    const { ctx } = await buildContext(clash, {
+      mend: mender,
+      runDir,
+      ledgerFile,
+      makeGateFetch: () =>
+        (async (input: string | URL | Request) => {
+          if (String(input).includes('/api/project_pull_requests/list')) {
+            return new Response(JSON.stringify({ pullRequests: [] }), { status: 200 });
+          }
+          return new Response(JSON.stringify({ issues: [] }), { status: 200 });
+        }) as typeof fetch,
+    });
+    const input = { baseSha: clash.baseSha, baseChecks: passedBaseChecks(clash.baseSha), a: clash.a, b: clash.b };
+    const first = await repairPair(ctx, input);
+
+    expect(first.outcome).toBe('failed');
+    expect(first.retryable).toBe(true);
+    expect(first.reason).toBe('SonarQube did not answer.');
+    expect(first.attempts).toHaveLength(1);
+    expect(mender.calls()).toBe(1);
+    expect(ctx.ledger.entries().some((entry) => entry.kind === 'gate.blamed')).toBe(false);
+    expect(ctx.ledger.entries().filter((entry) => entry.kind === 'gate.asked-again')).toHaveLength(1);
+    const memory = openMemory(join(runDir, '..', 'memory.jsonl'));
+    expect(memory.all()).toEqual([]);
+
+    const facts = readFacts(ctx.ledger.entries(), { queue: 'owner/repo', repo: 'owner/repo' });
+    const markdown = renderMarkdown(facts, { headline: 'headline', text: 'text' });
+    expect(markdown).toContain('SonarQube did not answer for 1704 and 1756. The next round tries again.');
+    expect(facts.decisions).toEqual([]);
+    const wrongPart = markdown.slice(markdown.indexOf('## What went wrong'));
+    expect(wrongPart).toContain('SonarQube did not answer for 1704 and 1756. The next round tries again.');
+
+    const second = await repairPair(ctx, input);
+    expect(second.outcome).toBe('failed');
+    expect(second.retryable).toBe(true);
+    expect(second.reason).toBe('SonarQube did not answer.');
+    expect(second.proof?.sha).toBe(first.proof?.sha);
+    expect(mender.calls()).toBe(1);
+    expect(ctx.ledger.entries().filter((entry) => entry.kind === 'gate.asked-again')).toHaveLength(1);
+  });
+
+  it('keeps the second commit after a restart between the push and the answer', async () => {
+    const clash = await contentClash();
+    const runDir = await tempDir();
+    const ledgerFile = join(runDir, 'ledger.jsonl');
+    const mender = makeMender(() => ({ outcome: 'edited', write: goodWrite }));
+    let answerSha = '';
+    const makeGateFetch = (): typeof fetch =>
+      (async (input: string | URL | Request) => {
+        if (String(input).includes('/api/project_pull_requests/list')) {
+          const pullRequests =
+            answerSha === ''
+              ? []
+              : [{ key: '1', analysisDate: '2024-01-01T00:00:00+0000', commit: { sha: answerSha }, status: { qualityGateStatus: 'OK' } }];
+          return new Response(JSON.stringify({ pullRequests }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ issues: [] }), { status: 200 });
+      }) as typeof fetch;
+    const first = await buildContext(clash, { mend: mender, runDir, ledgerFile, makeGateFetch });
+    const firstResult = await repairPair(first.ctx, {
+      baseSha: clash.baseSha,
+      baseChecks: passedBaseChecks(clash.baseSha),
+      a: clash.a,
+      b: clash.b,
+    });
+    expect(firstResult.outcome).toBe('failed');
+    expect(firstResult.retryable).toBe(true);
+    const secondSha = firstResult.proof?.sha ?? '';
+    expect(secondSha).not.toBe('');
+    first.ctx.close();
+
+    answerSha = secondSha;
+    const second = await buildContext(clash, { mend: mender, runDir, ledgerFile, makeGateFetch });
+    const secondResult = await repairPair(second.ctx, {
+      baseSha: clash.baseSha,
+      baseChecks: passedBaseChecks(clash.baseSha),
+      a: clash.a,
+      b: clash.b,
+    });
+    expect(secondResult.outcome).toBe('repaired');
+    expect(secondResult.proof?.sha).toBe(secondSha);
+    expect(secondResult.car?.sha).toBe(secondSha);
+    expect(mender.calls()).toBe(1);
+    const asked = second.ctx.ledger.entries().filter((entry) => entry.kind === 'gate.asked-again');
+    expect(asked).toHaveLength(1);
   });
 });

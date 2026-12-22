@@ -3,12 +3,14 @@ import type { Ledger } from '../ledger/ledger.js';
 import type { Entry } from '../ledger/ledger.js';
 import { resolveSha } from '../git/repo.js';
 import type { Gate, GateDeps } from '../sonar/gate.js';
-import { waitForGate, gateBlameIssues } from '../sonar/gate.js';
+import { gateBlameIssues } from '../sonar/gate.js';
 import { compareChecks, type Verdict } from './baseline.js';
 import { waitForChecks, type CommitChecks, type CheckDeps } from './checks.js';
 import { checksDoneKey, gateDoneKey, writeKeyed } from '../ledger/keys.js';
 import { publishBranch, publishPull, type PublishDeps } from './publish.js';
 import { shortHash } from '../util/text.js';
+import { resolveAsked } from './ask-again.js';
+import { waitForProof } from './proof-wait.js';
 
 export interface Proof {
   sha: string;
@@ -23,7 +25,10 @@ export interface Proof {
 }
 
 const CHECKS_SLACK_MINUTES = 15;
-const GATE_MINUTES = 20;
+
+export function gateNoAnswer(gate: Gate | null): boolean {
+  return gate !== null && (gate.state === 'error' || gate.state === 'waiting');
+}
 
 function publishDeps(ctx: Context): PublishDeps {
   return {
@@ -94,18 +99,85 @@ function reasonsFor(verdict: Verdict, gate: Gate | null): string[] {
   return reasons;
 }
 
+interface Waited {
+  sha: string;
+  checks: CommitChecks;
+  gate: Gate | null;
+}
+
+async function waitFor(
+  ctx: Context,
+  input: { branch: string; pull: number; sha: string; asked: boolean },
+): Promise<Waited> {
+  if (gateDeps(ctx) === null) {
+    const checks = await waitForChecks(checkDeps(ctx), input.sha, {
+      timeoutMs: (ctx.config.checkMinutes + CHECKS_SLACK_MINUTES) * 60_000,
+    });
+    return { sha: input.sha, checks, gate: null };
+  }
+  return waitForProof(ctx, input);
+}
+
+function storeProof(
+  ctx: Context,
+  input: { branch: string; pull: number; pullUrl: string },
+  waited: Waited,
+): void {
+  const checksFacts = {
+    sha: waited.sha,
+    role: 'pair',
+    branch: input.branch,
+    pull: input.pull,
+    pullUrl: input.pullUrl,
+    finished: waited.checks.finished,
+    runUrl: waited.checks.runUrl,
+    checks: waited.checks,
+  };
+  writeKeyed(ctx.ledger, 'checks.done', checksDoneKey(checksFacts), checksFacts);
+  if (waited.gate !== null) {
+    const gateFacts = { sha: waited.sha, pull: input.pull, pullUrl: input.pullUrl, gate: waited.gate };
+    writeKeyed(ctx.ledger, 'gate.done', gateDoneKey(gateFacts), gateFacts);
+  }
+}
+
+function proofOf(
+  input: { branch: string; pull: number; pullUrl: string },
+  sha: string,
+  checks: CommitChecks,
+  gate: Gate | null,
+  baseChecks: CommitChecks,
+): Proof {
+  const verdict = compareChecks(baseChecks, checks);
+  const ok = verdict.ok && (gate === null || gate.passed);
+  return {
+    sha,
+    branch: input.branch,
+    pull: input.pull,
+    pullUrl: input.pullUrl,
+    checks,
+    verdict,
+    gate,
+    ok,
+    reasons: reasonsFor(verdict, gate),
+  };
+}
+
 export async function prove(
   ctx: Context,
   input: { sha: string; branch: string; title: string; body: string; baseSha: string; baseChecks: CommitChecks },
 ): Promise<Proof> {
-  const sha = await resolveSha(ctx.git, input.sha);
+  const original = await resolveSha(ctx.git, input.sha);
+  const hasSonar = gateDeps(ctx) !== null;
+  const resolved = hasSonar
+    ? await resolveAsked(ctx, input.branch, original)
+    : { sha: original, asked: false };
+  const sha = await resolveSha(ctx.git, resolved.sha);
+  const replace = 'replace' in resolved ? resolved.replace : undefined;
 
   const checksEntry = latestFor(ctx.ledger, 'checks.done', sha);
   const gateEntry = latestFor(ctx.ledger, 'gate.done', sha);
   const storedChecks = checksEntry?.checks as CommitChecks | undefined;
   const storedGate = gateEntry?.gate as Gate | undefined;
-
-  const hasSonar = gateDeps(ctx) !== null;
   const definite =
     storedChecks !== undefined &&
     storedChecks.finished &&
@@ -113,68 +185,46 @@ export async function prove(
     (storedGate === undefined || storedGate.state !== 'error');
 
   if (!definite) {
-    await publishBranch(publishDeps(ctx), { branch: input.branch, sha });
+    await publishBranch(publishDeps(ctx), {
+      branch: input.branch,
+      sha,
+      ...(replace === undefined ? {} : { replace }),
+    });
     const pull = await publishPull(publishDeps(ctx), {
       branch: input.branch,
       base: ctx.config.base,
       title: input.title,
       body: input.body,
     });
-
-    const checksPromise = waitForChecks(checkDeps(ctx), sha, {
-      timeoutMs: (ctx.config.checkMinutes + CHECKS_SLACK_MINUTES) * 60_000,
+    const waited = await waitFor(ctx, {
+      branch: input.branch,
+      pull: pull.number,
+      sha,
+      asked: resolved.asked,
     });
-    const gatePromise = hasSonar
-      ? waitForGate(gateDeps(ctx)!, { pullRequest: pull.number, sha }, { timeoutMs: GATE_MINUTES * 60_000 })
-      : Promise.resolve(null);
-    const [checks, gate] = await Promise.all([checksPromise, gatePromise]);
-
-    const checksFacts = {
-      sha,
-      role: 'pair',
-      branch: input.branch,
-      pull: pull.number,
-      pullUrl: pull.url,
-      finished: checks.finished,
-      runUrl: checks.runUrl,
-      checks,
-    };
-    writeKeyed(ctx.ledger, 'checks.done', checksDoneKey(checksFacts), checksFacts);
-    if (gate !== null) {
-      const gateFacts = { sha, pull: pull.number, pullUrl: pull.url, gate };
-      writeKeyed(ctx.ledger, 'gate.done', gateDoneKey(gateFacts), gateFacts);
-    }
-
-    const verdict = compareChecks(input.baseChecks, checks);
-    const ok = verdict.ok && (gate === null || gate.passed);
-    return {
-      sha,
-      branch: input.branch,
-      pull: pull.number,
-      pullUrl: pull.url,
-      checks,
-      verdict,
-      gate,
-      ok,
-      reasons: reasonsFor(verdict, gate),
-    };
+    storeProof(ctx, { branch: input.branch, pull: pull.number, pullUrl: pull.url }, waited);
+    return proofOf(
+      { branch: input.branch, pull: pull.number, pullUrl: pull.url },
+      waited.sha,
+      waited.checks,
+      waited.gate,
+      input.baseChecks,
+    );
   }
 
   const checks = storedChecks!;
-  const verdict = compareChecks(input.baseChecks, checks);
   const gate = hasSonar ? (storedGate ?? null) : null;
-  const ok = verdict.ok && (gate === null || gate.passed);
-  return {
+  return proofOf(
+    {
+      branch: input.branch,
+      pull: (checksEntry?.pull as number | undefined) ?? 0,
+      pullUrl: (checksEntry?.pullUrl as string | undefined) ?? '',
+    },
     sha,
-    branch: input.branch,
-    pull: (checksEntry?.pull as number | undefined) ?? 0,
-    pullUrl: (checksEntry?.pullUrl as string | undefined) ?? '',
     checks,
-    verdict,
     gate,
-    ok,
-    reasons: reasonsFor(verdict, gate),
-  };
+    input.baseChecks,
+  );
 }
 
 export async function failingGateIssues(ctx: Context, pull: number): Promise<string[]> {

@@ -1,0 +1,16 @@
+{
+  "task": "34-dispatcher-counts",
+  "model": "deepseek-flash",
+  "exit": 0,
+  "startedAt": "2026-12-22T16:19:10.684Z",
+  "seconds": 793,
+  "usd": 0.09759,
+  "inputTokens": 10210256,
+  "outputTokens": 73203,
+  "tools": {
+    "calls": 76,
+    "successes": 71,
+    "errors": 2,
+    "denials": 0
+  }
+}

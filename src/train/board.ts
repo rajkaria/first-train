@@ -12,7 +12,8 @@ import { couple, trainBranch, type Car, type Coupled } from './couple.js';
 import { locate, type Evidence, type Located } from './locate.js';
 import { againBranchName, emptyOnTop, makeProbe } from './probe.js';
 import { closePublished, updatePublished, type PublishDeps } from './publish.js';
-import { prove, type Proof } from './verify.js';
+import { prove, gateNoAnswer, type Proof } from './verify.js';
+import { SONAR_NO_ANSWER } from './ask-again.js';
 import { byText } from '../util/text.js';
 
 export interface BoardInput {
@@ -35,6 +36,7 @@ export type DroppedWhy =
 export interface Boarded {
   outcome: 'ready' | 'not-ready' | 'empty';
   reason: string;
+  retryable: boolean;
   train: Proof | null;
   cars: Car[];
   dropped: { car: Car; why: DroppedWhy }[];
@@ -82,12 +84,14 @@ function finish(
   reason: string,
   train: Proof | null,
   cars: Car[],
+  retryable = false,
 ): Boarded {
   const ref = train ?? state.lastProof;
   const ids = cars.map((car) => car.id);
   state.ctx.ledger.write('train.done', {
     outcome,
     reason,
+    retryable,
     baseSha: state.baseSha,
     branch: ref?.branch ?? '',
     sha: ref?.sha ?? '',
@@ -99,6 +103,7 @@ function finish(
   return {
     outcome,
     reason,
+    retryable,
     train,
     cars,
     dropped: state.dropped,
@@ -116,7 +121,7 @@ export function lastReady(ctx: Context): Entry | null {
   return null;
 }
 
-async function finishNotReady(state: State, reason: string, cars: Car[]): Promise<Boarded> {
+async function finishNotReady(state: State, reason: string, cars: Car[], retryable = false): Promise<Boarded> {
   const failed = state.lastProof;
   if (failed !== null && !failed.ok && failed.pull > 0) {
     await closePublished(publishDeps(state.ctx), {
@@ -138,11 +143,11 @@ async function finishNotReady(state: State, reason: string, cars: Car[]): Promis
       base: state.ctx.config.base,
     });
   }
-  return finish(state, 'not-ready', reason, null, cars);
+  return finish(state, 'not-ready', reason, null, cars, retryable);
 }
 
-async function notReady(state: State, reason: string, cars: Car[]): Promise<Action> {
-  return { kind: 'done', result: await finishNotReady(state, reason, cars) };
+async function notReady(state: State, reason: string, cars: Car[], retryable = false): Promise<Action> {
+  return { kind: 'done', result: await finishNotReady(state, reason, cars, retryable) };
 }
 
 function knownStale(memory: Memory, baseSha: string, car: Car): DroppedWhy | null {
@@ -483,6 +488,9 @@ async function step(state: State, cars: Car[]): Promise<Action> {
   }
   if (!proof.checks.finished || proof.verdict.unfinished.length > 0) {
     return notReady(state, 'The checks did not finish.', boarded);
+  }
+  if (gateNoAnswer(proof.gate)) {
+    return notReady(state, SONAR_NO_ANSWER, boarded, true);
   }
   if (proof.verdict.newFailures.length > 0) {
     return handleNewFailures(state, boarded, proof);

@@ -6,6 +6,7 @@ import { readLeftOut, readRivals } from './facts-people.js';
 import { readRepairs } from './facts-repairs.js';
 import { readTitleMaps } from './facts-titles.js';
 import { readBase, readQueue, readTrain, readTrainReason } from './facts-train.js';
+import { readUnanswered } from './facts-unanswered.js';
 import type { Facts } from './facts-types.js';
 
 export type * from './facts-types.js';
@@ -63,6 +64,7 @@ export function readFacts(entries: readonly Entry[], options: { queue: string; r
     spend,
     questionsToModels: spend.byRole.reduce((sum, role) => sum + role.calls, 0),
     errors,
+    unanswered: readUnanswered(entries),
     words,
     empty,
   };

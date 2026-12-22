@@ -172,6 +172,7 @@ export async function boardStep(ctx: Context, state: RoundState): Promise<RoundS
   const boardState: BoardState = {
     outcome: boarded.outcome,
     reason: boarded.reason,
+    retryable: boarded.retryable,
     cars: boarded.cars.map((car) => asRoundCar(car, lookup)),
     dropped: boarded.dropped,
     tries: boarded.tries,

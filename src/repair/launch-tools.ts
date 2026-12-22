@@ -1,0 +1,15 @@
+export const DENIED_TOOLS = [
+  'shell',
+  'write_stdin',
+  'webfetch',
+  'websearch',
+  'github_read',
+  'mcp__*',
+  'browser_*',
+  'computer_*',
+  'publish_pr_review',
+  'delegate*',
+  'explore',
+  'session_*',
+  'monitor',
+];

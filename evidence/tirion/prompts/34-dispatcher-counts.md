@@ -1,0 +1,10 @@
+Read AGENTS.md, src/crew/{dispatcher,round-plan,plan-cars,plan-candidates,plan-rank,agents,conductor}.ts, src/report/{sentences,markdown,html,format,view}.ts and their tests. Another session works on src/train, src/repair and src/sonar at the same time: do not touch those.
+
+1. In both rounds of the rehearsal the Dispatcher's plan was thrown away whole ("order holds clashing cars 1829 and 1520"), so the agent decided nothing. Keep its judgement and let code correct it: walk its order from the front, leave out a car that clashes hard with one already seated or is unknown or already named, stop at the number of seats, then fill the free seats with the ready cars it did not name, in code's own rank, if they clash with none. The same for the repairs it chose: drop unknown pairs, keep the rest up to the limit. Write `agent.corrected` with the role and what was left out and why. Refuse the whole answer only if it cannot be read or no known car is left. If something was corrected, the report says so in one line in the part on the crew: "The Dispatcher seated 1829 and 1520 together. They clash, so code left 1520 out."
+2. The prompt of the Dispatcher gives the hard clashes as a short list of pairs, says that two of a pair can never both be in the order, and that soft clashes (code joins the lists) are fine.
+3. The first line of the report is the headline. The text below never repeats it: `ready-train` and `no-train` are not offered to the Conductor.
+4. The sentence for the gate is short: one car: "SonarQube kept 1829 out: 16.9% of its new lines are copies, the limit is 3%." or the first issue in at most 100 characters. No file lists. More cars: "SonarQube kept 3 pull requests out: 1829, 1520 and 1778."
+5. Lists of numbers in sentences read "a, b and c".
+6. Markdown: "Quality gate: passed." once. "Proof: pull request 11." once. A repaired car reads "1740 and 1837, repaired by Tirion:" then the two titles as sub-items with authors. A joined list the same with "lists joined by code".
+
+Tests for each. Functions under cognitive complexity 15. Finish with `npm run check` and `node dist/cli.js drill`. Work quickly: code first, then tests.

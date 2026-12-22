@@ -9,6 +9,7 @@ import {
   LocalSandbox,
   createShellSubagentProfile,
 } from '@future-agi/omega-core';
+import { DENIED_TOOLS } from './launch-tools.js';
 
 export interface MendInput {
   dir: string;
@@ -60,22 +61,6 @@ function nodeFlags(launcher: string): string[] {
   if (!launcher.endsWith('.ts')) return [];
   return ['--experimental-strip-types', '--disable-warning=ExperimentalWarning'];
 }
-
-const DENIED_TOOLS = [
-  'shell',
-  'write_stdin',
-  'webfetch',
-  'websearch',
-  'github_read',
-  'mcp__*',
-  'browser_*',
-  'computer_*',
-  'publish_pr_review',
-  'delegate*',
-  'explore',
-  'session_*',
-  'monitor',
-];
 
 function providerOf(model: string): string {
   const colon = model.indexOf(':');
@@ -239,8 +224,9 @@ export async function mend(input: MendInput): Promise<MendResult> {
     ...DENIED_TOOLS.flatMap((tool) => ['--deny-tool', tool]),
   ];
 
+  env.FIRST_TRAIN_LAUNCH_JOB = JSON.stringify({ program, args });
   const command = process.execPath;
-  const launchArgs = [...nodeFlags(launcher), launcher, program, ...args];
+  const launchArgs = [...nodeFlags(launcher), launcher];
   const profile = createShellSubagentProfile({
     id: 'tirion-repair',
     name: 'tirion',

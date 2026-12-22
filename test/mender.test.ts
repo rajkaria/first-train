@@ -22,7 +22,7 @@ async function tempDir(): Promise<string> {
 
 async function fakeTirion(script: string): Promise<string> {
   const dir = await tempDir();
-  const file = join(dir, 'tirion.mjs');
+  const file = join(dir, 'tirion');
   await writeFile(file, `#!/usr/bin/env node\n${script}\n`);
   await chmod(file, 0o755);
   return file;

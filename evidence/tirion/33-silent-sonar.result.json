@@ -1,0 +1,16 @@
+{
+  "task": "33-silent-sonar",
+  "model": "deepseek-flash",
+  "exit": 0,
+  "startedAt": "2026-12-22T16:18:48.856Z",
+  "seconds": 773,
+  "usd": 0.09209,
+  "inputTokens": 8613201,
+  "outputTokens": 73388,
+  "tools": {
+    "calls": 69,
+    "successes": 61,
+    "errors": 6,
+    "denials": 0
+  }
+}

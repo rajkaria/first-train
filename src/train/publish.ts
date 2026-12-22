@@ -71,7 +71,7 @@ function gitAuthEnv(token: string): Record<string, string> {
 
 export async function publishBranch(
   deps: PublishDeps,
-  input: { branch: string; sha: string },
+  input: { branch: string; sha: string; replace?: string },
 ): Promise<{ branch: string; sha: string }> {
   guardBranch(input.branch);
   const url = guardPushUrl(deps);
@@ -84,6 +84,8 @@ export async function publishBranch(
     find: async () => {
       const existing = await deps.github.branchSha(deps.repo, input.branch);
       if (existing === null) return null;
+      if (existing === input.sha) return result;
+      if (input.replace !== undefined && existing === input.replace) return null;
       if (existing !== input.sha) {
         throw new Error(
           `branch ${input.branch} already exists at ${existing}, not ${input.sha}. Branch names come from content, so this is unexpected. Use a new branch name.`,

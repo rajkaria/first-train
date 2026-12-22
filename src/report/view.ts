@@ -94,10 +94,20 @@ export function leftOutView(facts: Facts): { groups: LeftOutGroup[]; total: numb
   return { groups, total: leftOutTotal(groups) };
 }
 
+function nameList(numbers: readonly string[]): string {
+  if (numbers.length === 0) return '';
+  if (numbers.length === 1) return numbers[0]!;
+  return `${numbers.slice(0, -1).join(', ')} and ${numbers[numbers.length - 1]!}`;
+}
+
 export function wrongItems(facts: Facts): WrongItem[] {
   const items: WrongItem[] = [];
   for (const refused of facts.refused) items.push({ kind: 'refused', text: refusedSentence(refused) });
   for (const error of facts.errors) items.push({ kind: 'error', text: errorSentence(error) });
+  for (const silent of facts.unanswered) {
+    const names = nameList(silent.numbers) || silent.id;
+    items.push({ kind: 'sonar', text: `SonarQube did not answer for ${names}. The next round tries again.` });
+  }
   return items;
 }
 
