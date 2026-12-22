@@ -101,6 +101,16 @@ describe('ledger', () => {
     expect(existsSync(lockFile)).toBe(false);
   });
 
+  it('closes for writing and releases the lock', () => {
+    const file = ledgerFile();
+    const ledger = openLedger(file, 'run-one');
+    ledger.write('first', {});
+    ledger.close();
+    expect(existsSync(`${file}.lock`)).toBe(false);
+    expect(() => ledger.write('second', {})).toThrow(/closed for writing/);
+    expect(ledger.entries().map((entry) => entry.kind)).toEqual(['first']);
+  });
+
   it('hides keys at depth', () => {
     const file = ledgerFile();
     const first = openLedger(file, 'run-one');

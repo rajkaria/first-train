@@ -119,6 +119,8 @@ export interface ScanResult {
 
 If `act` throws, write `failed` and throw again. A later call may try again and starts at step 2.
 
+`close()` releases the lock and closes the ledger for writing. A later `write` throws a clear error. `effect` checks the closed ledger before it finds or acts, so nothing more happens after a stop.
+
 ## Names come from content
 
 - Train branch: `first-train/<first 12 of sha256(base sha + car shas in order)>`
@@ -161,7 +163,7 @@ A night is a loop of rounds that runs without a person. One round is an Omega wo
 5. `board` chooses the train again with the repaired pairs and runs `board`.
 6. `note` writes `round.done`, loads the morning report when it is there, and records how many pairs have no verdict yet.
 
-Each step returns plain JSON for the next one and the runner saves the newest checkpoint to `checkpoint.json` by writing a temporary file, syncing it and renaming it. A broken, finished or older-version checkpoint is ignored. The night keeps its lock in `lock`, writes `night.start`, `night.waiting`, `night.alive`, `night.gap` when the alive timer runs over three minutes late, `night.budget`, `round.failed`, `night.stopped` when a signal comes, and `night.done` at the end. Spend is summed from the ledger, so a restart adds it up again. The report states clock gaps in plain words and takes them off the hours it claims to have run. Rounds wait for the rescan time when nothing is left, go straight on only after progress (a new verdict, a new car dropped or a new train proved) and otherwise wait with the reason `The last round changed nothing`. A failed round is retried with a growing wait, and no round or repair starts within 15 minutes of the end time. `first-train night` runs the loop and `first-train ride` runs one round.
+Each step returns plain JSON for the next one and the runner saves the newest checkpoint to `checkpoint.json` by writing a temporary file, syncing it and renaming it. A broken, finished or older-version checkpoint is ignored. The night keeps its lock in `lock`, writes `night.start`, `night.waiting`, `night.alive`, `night.gap` when the alive timer runs over three minutes late, `night.budget`, `round.failed`, `night.stopped` when a signal comes, and `night.done` at the end. Spend is summed from the ledger, so a restart adds it up again. The report states clock gaps in plain words and takes them off the hours it claims to have run. Rounds wait for the rescan time when nothing is left, go straight on only after progress (a new verdict, a new car dropped or a new train proved) and otherwise wait with the reason `The last round changed nothing`. A failed round is retried with a growing wait. Repairs keep their soft limit of 15 minutes before the end time. The end time is a hard limit: a round still running at `until` is cut off, and the night writes `night.done` with `stopped: "time"` and `unfinished: true`. On a signal the night, a ride or a repair closes the ledger for writing, ends its children, releases its locks and exits with 130 for SIGINT or 143 for SIGTERM. After every end the report files are written from the ledger before the exit, and they say plainly when a round was cut off. `first-train night` runs the loop and `first-train ride` runs one round.
 
 ## Drill
 

@@ -5,6 +5,7 @@ import { repairPair } from '../repair/repair-pair.js';
 import { baseline } from '../train/verify.js';
 import { UsageError } from './scan.js';
 import { reapOrphans, stopChildren } from '../repair/orphans.js';
+import { installStopGuard, parked, writeFinalReport } from './stop.js';
 
 export interface RepairCommandIo {
   stdout: (text: string) => void;
@@ -63,6 +64,51 @@ export function parseRepairArgs(args: readonly string[]): ParsedRepairArgs {
   };
 }
 
+async function repairWork(ctx: Context, parsed: ParsedRepairArgs, io: RepairCommandIo): Promise<number> {
+  await reapOrphans(ctx.ledger, ctx.runDir);
+  const [aPull, bPull] = await Promise.all([
+    ctx.github.pullRequest(ctx.config.queue, parsed.a),
+    ctx.github.pullRequest(ctx.config.queue, parsed.b),
+  ]);
+  if (!aPull || !bPull) {
+    io.stderr(`Could not find both pull requests ${parsed.a} and ${parsed.b} in ${ctx.config.queue}.\n`);
+    return 1;
+  }
+
+  io.stderr('Fetching the base branch and the two heads.\n');
+  if (ctx.config.syncBase && ctx.config.repo !== ctx.config.queue) {
+    await ctx.github.syncFork(ctx.config.repo, ctx.config.base);
+  }
+  const baseSha = await fetchBase(ctx.git, {
+    repo: ctx.config.queue,
+    base: ctx.config.base,
+    baseRepo: ctx.config.repo,
+  });
+  const [aSha, bSha] = await Promise.all([fetchPull(ctx.git, parsed.a), fetchPull(ctx.git, parsed.b)]);
+
+  const baseChecks = await baseline(ctx, baseSha);
+
+  const outcome = await repairPair(ctx, {
+    baseSha,
+    baseChecks,
+    a: { number: parsed.a, title: aPull.title, sha: aSha },
+    b: { number: parsed.b, title: bPull.title, sha: bSha },
+  });
+
+  if (outcome.outcome === 'repaired' && outcome.proof !== null) {
+    io.stdout(
+      `Repaired ${parsed.a} and ${parsed.b} as ${outcome.id}. Branch ${outcome.proof.branch}. Pull request ${outcome.proof.pullUrl}\n`,
+    );
+    return 0;
+  }
+  if (outcome.outcome === 'needs-person') {
+    io.stdout(`A person must decide on ${parsed.a} and ${parsed.b}: ${outcome.reason}\n`);
+    return 3;
+  }
+  io.stderr(`Could not repair ${parsed.a} and ${parsed.b}: ${outcome.reason}\n`);
+  return 1;
+}
+
 export async function runRepairCommand(args: readonly string[], io: RepairCommandIo): Promise<number> {
   const parsed = parseRepairArgs(args);
   const ctx = await (io.open ?? openContext)({
@@ -70,51 +116,27 @@ export async function runRepairCommand(args: readonly string[], io: RepairComman
     runsDir: parsed.runsDir,
     runId: parsed.runId,
   });
+  const guard = installStopGuard({
+    abort: () => ctx.ledger.close(),
+    cleanup: async () => {
+      await stopChildren(ctx.runDir);
+      await writeFinalReport(ctx);
+      await ctx.close();
+    },
+  });
   try {
-    await reapOrphans(ctx.ledger, ctx.runDir);
-    const [aPull, bPull] = await Promise.all([
-      ctx.github.pullRequest(ctx.config.queue, parsed.a),
-      ctx.github.pullRequest(ctx.config.queue, parsed.b),
-    ]);
-    if (!aPull || !bPull) {
-      io.stderr(`Could not find both pull requests ${parsed.a} and ${parsed.b} in ${ctx.config.queue}.\n`);
-      return 1;
-    }
-
-    io.stderr('Fetching the base branch and the two heads.\n');
-    if (ctx.config.syncBase && ctx.config.repo !== ctx.config.queue) {
-      await ctx.github.syncFork(ctx.config.repo, ctx.config.base);
-    }
-    const baseSha = await fetchBase(ctx.git, {
-      repo: ctx.config.queue,
-      base: ctx.config.base,
-      baseRepo: ctx.config.repo,
-    });
-    const [aSha, bSha] = await Promise.all([fetchPull(ctx.git, parsed.a), fetchPull(ctx.git, parsed.b)]);
-
-    const baseChecks = await baseline(ctx, baseSha);
-
-    const outcome = await repairPair(ctx, {
-      baseSha,
-      baseChecks,
-      a: { number: parsed.a, title: aPull.title, sha: aSha },
-      b: { number: parsed.b, title: bPull.title, sha: bSha },
-    });
-
-    if (outcome.outcome === 'repaired' && outcome.proof !== null) {
-      io.stdout(
-        `Repaired ${parsed.a} and ${parsed.b} as ${outcome.id}. Branch ${outcome.proof.branch}. Pull request ${outcome.proof.pullUrl}\n`,
-      );
-      return 0;
-    }
-    if (outcome.outcome === 'needs-person') {
-      io.stdout(`A person must decide on ${parsed.a} and ${parsed.b}: ${outcome.reason}\n`);
-      return 3;
-    }
-    io.stderr(`Could not repair ${parsed.a} and ${parsed.b}: ${outcome.reason}\n`);
-    return 1;
+    const code = await repairWork(ctx, parsed, io);
+    if (guard.interrupted()) return await parked();
+    return code;
+  } catch (error) {
+    if (guard.interrupted()) return await parked();
+    throw error;
   } finally {
-    await stopChildren(ctx.runDir);
-    await ctx.close();
+    guard.dispose();
+    if (!guard.interrupted()) {
+      await writeFinalReport(ctx);
+      await stopChildren(ctx.runDir);
+      await ctx.close();
+    }
   }
 }

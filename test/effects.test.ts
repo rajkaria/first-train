@@ -92,6 +92,29 @@ describe('effect', () => {
     ledger.close();
   });
 
+  it('does not find or act when the ledger is closed', async () => {
+    const ledger = openLedger(ledgerFile(), 'run-one');
+    ledger.close();
+    let found = false;
+    let acted = false;
+    await expect(
+      effect(ledger, {
+        key: 'k',
+        what: 'do the thing',
+        find: async () => {
+          found = true;
+          return null;
+        },
+        act: async () => {
+          acted = true;
+          return { ok: true };
+        },
+      }),
+    ).rejects.toThrow(/closed for writing/);
+    expect(found).toBe(false);
+    expect(acted).toBe(false);
+  });
+
   it('crash between intent and act: act runs once', async () => {
     const ledger = openLedger(ledgerFile(), 'run-one');
     ledger.write('effect.intent', { key: 'k', what: 'do the thing' });

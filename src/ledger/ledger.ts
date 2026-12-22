@@ -18,9 +18,13 @@ export interface Entry {
   [fact: string]: unknown;
 }
 
+export const LEDGER_CLOSED_MESSAGE =
+  'The ledger is closed for writing. The run was stopped, so nothing more can be written.';
+
 export interface Ledger {
   readonly run: string;
   readonly file: string;
+  readonly closed?: boolean;
   write(kind: string, facts?: Record<string, unknown>): Entry;
   entries(): readonly Entry[];
   close(): void;
@@ -164,12 +168,17 @@ function releaseLock(file: string): void {
 
 function makeLedger(file: string, run: string, now: () => Date, startSeq: number, initial: Entry[]): Ledger {
   let seq = startSeq;
+  let closed = false;
   const stored = [...initial];
 
   return {
     run,
     file,
+    get closed() {
+      return closed;
+    },
     write(kind, facts) {
+      if (closed) throw new Error(LEDGER_CLOSED_MESSAGE);
       const entry: Entry = { seq, at: now().toISOString(), run, kind };
       if (facts !== undefined) {
         const cleaned = redact(facts, secretValues()) as Record<string, unknown>;
@@ -194,6 +203,8 @@ function makeLedger(file: string, run: string, now: () => Date, startSeq: number
       return stored;
     },
     close() {
+      if (closed) return;
+      closed = true;
       releaseLock(file);
     },
   };

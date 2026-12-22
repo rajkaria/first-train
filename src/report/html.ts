@@ -52,6 +52,7 @@ function headerSection(facts: Facts, words: HtmlWords): string {
   const headline = headlineSentence(facts);
   const stated = `${headline} ${words.text}`;
   if (facts.running && !stated.includes('This run is still running.')) notes.push('<p class="lede">This run is still running.</p>');
+  if (facts.cutOff && !stated.includes('cut off')) notes.push('<p class="lede">A round was cut off before it finished.</p>');
   if (facts.empty && !stated.includes('Nothing was ready to leave')) notes.push('<p class="lede">Nothing was ready to leave.</p>');
   const step = nextStep(facts);
   let next = `<div class="next none"><p>${h(step.text)}</p></div>`;

@@ -31,6 +31,9 @@ function brokenEffectLedger(ledger: Ledger): Ledger {
   return {
     run: ledger.run,
     file: ledger.file,
+    get closed() {
+      return ledger.closed === true;
+    },
     write: (kind, facts) => ledger.write(kind, facts),
     entries: () => ledger.entries().filter((entry) => entry.kind !== 'effect.done'),
     close: () => ledger.close(),

@@ -1,5 +1,5 @@
 import type { Entry } from '../ledger/ledger.js';
-import { readErrors, readPulls, readRefused, readSpend, readTimes, readWords, markRepaired } from './facts-counts.js';
+import { readCutOff, readErrors, readPulls, readRefused, readSpend, readTimes, readWords, markRepaired } from './facts-counts.js';
 import { readDecisions } from './facts-decisions.js';
 import { str } from './facts-helpers.js';
 import { readCorrections } from './facts-corrections.js';
@@ -46,6 +46,7 @@ export function readFacts(entries: readonly Entry[], options: { queue: string; r
     authors: Object.fromEntries(titleMaps.authors),
     ...times,
     running: times.started !== null && times.ended === null,
+    cutOff: readCutOff(entries),
     queue,
     clashes: clashes.map((clash) => ({ ...clash })),
     train,

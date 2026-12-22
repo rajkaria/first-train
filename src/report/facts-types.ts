@@ -160,6 +160,7 @@ export interface Facts {
   started: { at: string; seq: number } | null;
   ended: { at: string; kind: string; seq: number } | null;
   running: boolean;
+  cutOff: boolean;
   hoursRunning: number;
   gaps: GapFact[];
   gapSeconds: number;

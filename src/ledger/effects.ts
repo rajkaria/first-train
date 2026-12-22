@@ -1,4 +1,4 @@
-import type { Entry, Ledger } from './ledger.js';
+import { LEDGER_CLOSED_MESSAGE, type Entry, type Ledger } from './ledger.js';
 
 export interface Effect<T> {
   key: string;
@@ -22,13 +22,19 @@ function findDone(ledger: Ledger, key: string): Entry | undefined {
   return ledger.entries().find((entry) => entry.kind === 'effect.done' && entry.key === key);
 }
 
+function ensureOpen(ledger: Ledger): void {
+  if (ledger.closed === true) throw new Error(LEDGER_CLOSED_MESSAGE);
+}
+
 async function runEffect<T>(ledger: Ledger, e: Effect<T>): Promise<T> {
+  ensureOpen(ledger);
   const done = findDone(ledger, e.key);
   if (done !== undefined) return done.result as T;
 
   ledger.write('effect.intent', { ...(e.facts ?? {}), key: e.key, what: e.what });
 
   const found = await e.find();
+  ensureOpen(ledger);
   if (found !== null) {
     ledger.write('effect.done', { key: e.key, what: e.what, found: true, result: found });
     return found;

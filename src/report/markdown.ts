@@ -35,6 +35,7 @@ function opening(facts: Facts, words: MarkdownWords): string[] {
   const out = [`# ${md(headline)}`, '', md(words.text), ''];
   const stated = `${headline} ${words.text}`;
   if (facts.running && !stated.includes('This run is still running.')) out.push('This run is still running.', '');
+  if (facts.cutOff && !stated.includes('cut off')) out.push('A round was cut off before it finished.', '');
   if (facts.empty && !stated.includes('Nothing was ready to leave')) out.push('Nothing was ready to leave.', '');
   return out;
 }

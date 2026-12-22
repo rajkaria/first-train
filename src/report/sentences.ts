@@ -213,6 +213,11 @@ function quietSentence(facts: Facts): Sentence | null {
   };
 }
 
+function cutOffSentence(facts: Facts): Sentence | null {
+  if (!facts.cutOff) return null;
+  return { id: 'cut-off', text: 'A round was cut off before it finished.' };
+}
+
 function errorsSentence(facts: Facts): Sentence | null {
   const count = facts.errors.length;
   if (count === 0) return null;
@@ -242,6 +247,7 @@ export function trueSentences(facts: Facts): Sentence[] {
     restartSentence,
     gapSentence,
     quietSentence,
+    cutOffSentence,
     errorsSentence,
   ]) {
     const sentence = make(facts);

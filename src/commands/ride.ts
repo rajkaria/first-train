@@ -6,6 +6,7 @@ import type { RoundResult } from '../crew/round-model.js';
 import { startCaffeinate, type NightCommandIo } from './night.js';
 import { stopChildren } from '../repair/orphans.js';
 import { UsageError } from './scan.js';
+import { installStopGuard, parked, writeFinalReport } from './stop.js';
 
 export interface RideCommandIo extends NightCommandIo {
   open?: (options: ContextOptions) => Promise<Context>;
@@ -84,13 +85,39 @@ export async function runRideCommand(args: readonly string[], io: RideCommandIo)
     runsDir,
     ...(parsed.run === undefined ? {} : { runId: parsed.run }),
   });
+  const controller = new AbortController();
+  const guard = installStopGuard({
+    abort: () => {
+      controller.abort();
+      ctx.ledger.close();
+    },
+    cleanup: async () => {
+      await stopChildren(ctx.runDir);
+      await writeFinalReport(ctx);
+      await ctx.close();
+    },
+  });
   try {
     startCaffeinate(io);
-    const result = await runRound(ctx, {});
+    let result: RoundResult;
+    try {
+      result = await runRound(ctx, { signal: controller.signal });
+    } catch (error) {
+      if (guard.interrupted()) return await parked();
+      throw error;
+    }
+    if (guard.interrupted()) return await parked();
     for (const line of summaryLines(result)) io.stdout(`${line}\n`);
     return 0;
+  } catch (error) {
+    if (guard.interrupted()) return await parked();
+    throw error;
   } finally {
-    await stopChildren(ctx.runDir);
-    await ctx.close();
+    guard.dispose();
+    if (!guard.interrupted()) {
+      await writeFinalReport(ctx);
+      await stopChildren(ctx.runDir);
+      await ctx.close();
+    }
   }
 }

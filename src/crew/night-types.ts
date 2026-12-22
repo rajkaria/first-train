@@ -10,4 +10,5 @@ export interface NightOptions {
 export interface NightResult {
   rounds: number;
   stopped: 'time' | 'signal' | 'done';
+  unfinished: boolean;
 }

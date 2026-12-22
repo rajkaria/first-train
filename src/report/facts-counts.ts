@@ -199,6 +199,23 @@ export function readTimes(entries: readonly Entry[]): {
   };
 }
 
+export function readCutOff(entries: readonly Entry[]): boolean {
+  let openRound = false;
+  let ended = false;
+  let unfinished = false;
+  for (const entry of entries) {
+    if (entry.kind === 'round.looked') openRound = true;
+    else if (entry.kind === 'round.done' || entry.kind === 'round.same' || entry.kind === 'round.failed') {
+      openRound = false;
+    }
+    if (entry.kind === 'night.done' || entry.kind === 'night.stopped') {
+      ended = true;
+      unfinished = entry.unfinished === true;
+    }
+  }
+  return unfinished || (ended && openRound);
+}
+
 export function readWords(entries: readonly Entry[]): Facts['words'] {
   let found: Entry | null = null;
   for (const entry of entries) if (entry.kind === 'report.words') found = entry;

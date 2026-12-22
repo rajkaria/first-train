@@ -345,6 +345,19 @@ describe('morning report', () => {
     expect(renderHtml(facts, words)).toContain('Nothing was ready to leave');
   });
 
+  it('says plainly when a round was cut off', () => {
+    const entries = [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', { open: 1, read: 1, ready: [{ number: 1, title: 'One' }], clashes: [] }),
+      entry(3, '2024-01-01T22:02:00.000Z', 'night.done', { stopped: 'time', unfinished: true }),
+    ];
+    const facts = readFacts(entries, { queue: 'owner/repo', repo: 'owner/repo' });
+    expect(facts.cutOff).toBe(true);
+    const words = { headline: 'Report', text: 'Text.' };
+    expect(renderMarkdown(facts, words)).toContain('A round was cut off before it finished.');
+    expect(renderHtml(facts, words)).toContain('A round was cut off before it finished.');
+  });
+
   it('says an unfinished run is still running', () => {
     const entries = [
       entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),

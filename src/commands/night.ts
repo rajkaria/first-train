@@ -8,6 +8,8 @@ import { readLedger, type Entry, type Ledger } from '../ledger/ledger.js';
 import { night } from '../crew/night.js';
 import { byText } from '../util/text.js';
 import { UsageError } from './scan.js';
+import { installStopGuard, parked, writeFinalReport } from './stop.js';
+import { stopChildren } from '../repair/orphans.js';
 
 export interface NightCommandIo {
   stdout: (text: string) => void;
@@ -120,8 +122,7 @@ function configText(value: unknown): string {
 
 function lastTerminalAfter(entries: readonly Entry[], startIndex: number): boolean {
   for (let index = startIndex + 1; index < entries.length; index += 1) {
-    const kind = entries[index]!.kind;
-    if (kind === 'night.done' || kind === 'night.stopped') return true;
+    if (entries[index]!.kind === 'night.done') return true;
   }
   return false;
 }
@@ -237,6 +238,9 @@ function wrapLedger(ledger: Ledger, io: NightCommandIo): Ledger {
   return {
     run: ledger.run,
     file: ledger.file,
+    get closed() {
+      return ledger.closed === true;
+    },
     write(kind, facts) {
       const entry = ledger.write(kind, facts);
       io.stdout(`${localClock(entry.at)} ${describe(entry)}\n`);
@@ -275,28 +279,47 @@ export async function runNightCommand(args: readonly string[], io: NightCommandI
     runId = await findContinueRun(runsDir, config, new Date());
   }
   const ctx = await (io.open ?? openContext)({ configFile, runsDir, ...(runId === undefined ? {} : { runId }) });
+  const controller = new AbortController();
+  let nightRun: Promise<Awaited<ReturnType<typeof night>>> | null = null;
+  const cleanup = async (): Promise<void> => {
+    await stopChildren(ctx.runDir);
+    await writeFinalReport(ctx);
+    await ctx.close();
+  };
+  const guard = installStopGuard({
+    abort: () => controller.abort(),
+    cleanup: async () => {
+      if (nightRun !== null) {
+        try {
+          await nightRun;
+        } catch {
+          // the run already stopped
+        }
+      }
+      await cleanup();
+    },
+  });
   try {
     const until = computeUntil(parsed, ctx.config, new Date());
     const rescanMinutes = parsed.rescan ?? ctx.config.rescanMinutes ?? 20;
     startCaffeinate(io);
-    const controller = new AbortController();
-    const stop = (): void => controller.abort();
-    process.once('SIGINT', stop);
-    process.once('SIGTERM', stop);
-    try {
-      const ledger = wrapLedger(ctx.ledger, io);
-      await night({ ...ctx, ledger }, {
-        until,
-        rescanMinutes,
-        stopWhenDone: parsed.stopWhenDone,
-        signal: controller.signal,
-      });
-    } finally {
-      process.removeListener('SIGINT', stop);
-      process.removeListener('SIGTERM', stop);
-    }
+    const ledger = wrapLedger(ctx.ledger, io);
+    nightRun = night({ ...ctx, ledger }, {
+      until,
+      rescanMinutes,
+      stopWhenDone: parsed.stopWhenDone,
+      signal: controller.signal,
+    });
+    const result = await nightRun;
+    if (guard.interrupted()) return await parked();
+    guard.dispose();
+    await cleanup();
+    if (result.unfinished) process.exit(0);
     return 0;
-  } finally {
-    await ctx.close();
+  } catch (error) {
+    if (guard.interrupted()) return await parked();
+    guard.dispose();
+    await cleanup();
+    throw error;
   }
 }

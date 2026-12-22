@@ -5,6 +5,8 @@ import type { Context } from '../context.js';
 import { spendUsd } from './budget.js';
 import { memoryOf } from './round-model.js';
 import type { RoundResult } from './round-model.js';
+import { runRound } from './round.js';
+import type { NightOptions, NightResult } from './night-types.js';
 import { run } from '../util/run.js';
 
 export function stoppedBy(signal: AbortSignal | undefined): boolean {
@@ -103,6 +105,95 @@ export function totals(ctx: Context): { usd: number; roundsTotal: number } {
   const entries = ctx.ledger.entries();
   const roundsTotal = entries.filter((entry) => entry.kind === 'round.done' || entry.kind === 'round.same').length;
   return { usd: spendUsd(ctx.ledger), roundsTotal };
+}
+
+export interface NightCounts {
+  rounds: number;
+  errors: number;
+  repaired: number;
+  needsPerson: number;
+  left: number;
+}
+
+function terminalFacts(ctx: Context, counts: NightCounts): Record<string, unknown> {
+  const sums = totals(ctx);
+  return {
+    rounds: counts.rounds,
+    roundsTotal: sums.roundsTotal,
+    usd: sums.usd,
+    repaired: counts.repaired,
+    needsPerson: counts.needsPerson,
+    errors: counts.errors,
+    left: counts.left,
+  };
+}
+
+export function writeNightStopped(ctx: Context, counts: NightCounts, unfinished: boolean): void {
+  ctx.ledger.write('night.stopped', {
+    reason: 'signal',
+    ...terminalFacts(ctx, counts),
+    unfinished,
+  });
+}
+
+export function writeNightDone(
+  ctx: Context,
+  stopped: NightResult['stopped'],
+  counts: NightCounts,
+  unfinished: boolean,
+): void {
+  ctx.ledger.write('night.done', {
+    stopped,
+    unfinished,
+    ...terminalFacts(ctx, counts),
+  });
+}
+
+export type TimedRoundOutcome =
+  | { kind: 'ok'; value: RoundResult }
+  | { kind: 'error'; error: unknown }
+  | { kind: 'signal' }
+  | { kind: 'deadline' };
+
+export async function runTimedRound(input: {
+  ctx: Context;
+  options: NightOptions;
+  now: () => Date;
+  untilMs: number;
+  onStep: (step: string) => void;
+  onDeadline: () => void;
+}): Promise<TimedRoundOutcome> {
+  const { ctx, options, now, untilMs } = input;
+  const controller = new AbortController();
+  let deadlineHit = false;
+  const relay = (): void => controller.abort();
+  if (options.signal !== undefined) {
+    if (options.signal.aborted) controller.abort();
+    else options.signal.addEventListener('abort', relay, { once: true });
+  }
+  const remaining = Math.max(0, untilMs - now().getTime());
+  const timer = setTimeout(() => {
+    deadlineHit = true;
+    controller.abort();
+    input.onDeadline();
+  }, remaining);
+  try {
+    const raced = await awaitRound(
+      runRound(ctx, {
+        now,
+        until: options.until,
+        maxRepairsPerRound: ctx.config.maxRepairsPerRound ?? 4,
+        signal: controller.signal,
+        onStep: input.onStep,
+      }),
+      controller.signal,
+    );
+    if (raced.kind === 'signal' && deadlineHit) return { kind: 'deadline' };
+    return raced;
+  } finally {
+    clearTimeout(timer);
+    options.signal?.removeEventListener('abort', relay);
+  }
 }
 
 export interface SeenProgress {
