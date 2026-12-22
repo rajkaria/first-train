@@ -6,7 +6,8 @@ import type { Config } from '../src/config.js';
 import type { Entry } from '../src/ledger/ledger.js';
 import { openLedger } from '../src/ledger/ledger.js';
 import { readFacts } from '../src/report/facts.js';
-import { headlineSentence, sentencesHash, trueSentences } from '../src/report/sentences.js';
+import { defaultWords } from '../src/report/format.js';
+import { headlineSentence, offeredSentences, sentencesHash, trueSentences } from '../src/report/sentences.js';
 import { ensureWords } from '../src/report/write.js';
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -128,7 +129,7 @@ describe('true sentences', () => {
     expect(decisions).toHaveLength(4);
     expect(byId.get('decide')).toBe('4 pairs need your decision.');
     expect(byId.get('same-fix')).toBe('1651 and 1849 make the same fix.');
-    expect(byId.get('gate')).toBe('SonarQube kept 1829 out: 425 of its 732 new lines are copies.');
+    expect(byId.get('gate')).toBe('SonarQube kept 1829 out: 425 of its 732 new lines are copies, the limit is 3%.');
     expect(byId.get('restart')).toBe('The crew was stopped 2 times and carried on.');
     expect(byId.get('gap')).toBe('The computer slept for 41 minutes.');
     expect(facts.errors).toHaveLength(1);
@@ -165,6 +166,87 @@ describe('true sentences', () => {
     expect(byId.has('gap')).toBe(false);
     expect(byId.has('quiet')).toBe(false);
     expect(byId.has('errors')).toBe(false);
+  });
+
+  it('keeps the gate sentence short and lists three ids with commas and and', () => {
+    const entries = [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', { open: 3, read: 3, ready: [], clashes: [] }),
+      entry(3, '2024-01-01T22:02:00.000Z', 'round.done', {
+        outcome: 'not-ready',
+        dropped: [
+          {
+            id: '1829',
+            why: {
+              kind: 'gate',
+              issues: ['x'.repeat(140)],
+              reason: 'The quality gate failed: 16.9% of the new lines are copies, the limit is 3%.',
+            },
+          },
+        ],
+        repaired: [],
+        needsPerson: [],
+        left: 0,
+      }),
+    ];
+    const one = trueSentences(readFacts(entries, { queue: 'owner/repo', repo: 'owner/repo' }));
+    expect(one.find((sentence) => sentence.id === 'gate')?.text).toBe(
+      'SonarQube kept 1829 out: 16.9% of its new lines are copies, the limit is 3%.',
+    );
+
+    entries[2] = entry(3, '2024-01-01T22:02:00.000Z', 'round.done', {
+      outcome: 'not-ready',
+      dropped: [
+        { id: '1829', why: { kind: 'gate', reason: 'The quality gate failed: 10% copies.' } },
+        { id: '1520', why: { kind: 'gate', reason: 'The quality gate failed: 8% copies.' } },
+        { id: '1778', why: { kind: 'gate', reason: 'The quality gate failed: 5% copies.' } },
+      ],
+      repaired: [],
+      needsPerson: [],
+      left: 0,
+    });
+    const many = trueSentences(readFacts(entries, { queue: 'owner/repo', repo: 'owner/repo' }));
+    expect(many.find((sentence) => sentence.id === 'gate')?.text).toBe(
+      'SonarQube kept 3 pull requests out: 1829, 1520 and 1778.',
+    );
+  });
+
+  it('uses the first issue in at most 100 characters and no file list', () => {
+    const entries = [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', { open: 1, read: 1, ready: [], clashes: [] }),
+      entry(3, '2024-01-01T22:02:00.000Z', 'round.done', {
+        outcome: 'not-ready',
+        dropped: [
+          {
+            id: '1830',
+            why: {
+              kind: 'gate',
+              issues: [`src/a.ts:1 MAJOR: ${'x'.repeat(140)}`, 'second issue'],
+              reason: 'The quality gate failed: 0 bugs, 0 vulnerabilities, 0 code smells.',
+            },
+          },
+        ],
+        repaired: [],
+        needsPerson: [],
+        left: 0,
+      }),
+    ];
+    const sentences = trueSentences(readFacts(entries, { queue: 'owner/repo', repo: 'owner/repo' }));
+    const gate = sentences.find((sentence) => sentence.id === 'gate')?.text ?? '';
+    const detail = gate.slice('SonarQube kept 1830 out: '.length).replace(/\.$/, '');
+    expect(detail.length).toBeLessThanOrEqual(100);
+    expect(gate).not.toContain('second issue');
+    expect(gate).not.toContain('....');
+  });
+
+  it('does not offer the headline sentences to the conductor', () => {
+    const ready = readFacts(readyLedger(), { queue: 'owner/repo', repo: 'owner/repo' });
+    expect(offeredSentences(ready).map((sentence) => sentence.id)).not.toContain('ready-train');
+    const quiet = readFacts(quietLedger(), { queue: 'owner/repo', repo: 'owner/repo' });
+    expect(offeredSentences(quiet).map((sentence) => sentence.id)).not.toContain('no-train');
+    expect(defaultWords(ready).text).not.toContain(headlineSentence(ready));
+    expect(defaultWords(quiet).text).not.toContain(headlineSentence(quiet));
   });
 
   it('reuses stored words only when the sentences hash is the same', async () => {

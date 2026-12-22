@@ -1,4 +1,5 @@
 import type { Entry } from '../ledger/ledger.js';
+import { joinWithAnd } from '../util/text.js';
 import { arr, carId, idNumbers, obj, str, strings, type Obj } from './facts-helpers.js';
 import type { LeftOutFact, RivalFact } from './facts-types.js';
 
@@ -105,7 +106,7 @@ function whyText(why: unknown): string {
   if (kind === 'crowd') {
     const withIds = strings(record.with);
     const which = failures.length > 0 ? `: ${failures.join(', ')}` : '';
-    return `It fails with ${withIds.join(', ') || 'the other cars'}${which}.`;
+    return `It fails with ${joinWithAnd(withIds) || 'the other cars'}${which}.`;
   }
   if (kind === 'gate') {
     const reason = str(record.reason).replace(/^The quality gate failed:\s*/, '').replace(/\.$/, '');

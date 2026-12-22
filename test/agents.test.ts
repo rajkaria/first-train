@@ -111,7 +111,7 @@ describe('agents', () => {
     expect(String(asked.problem)).not.toBe('');
   });
 
-  it('refuses a dispatcher that puts two clashing cars together', async () => {
+  it('keeps a dispatcher plan and leaves out a car that clashes with a seated one', async () => {
     const { run } = queueRun([
       { text: '{"order":["1","2"],"repairs":[],"why":"Both should go."}' },
     ]);
@@ -119,11 +119,96 @@ describe('agents', () => {
 
     const result = await dispatch(deps, dispatchInput());
 
+    expect(result.from).toBe('agent');
+    expect(result.order).toEqual(['1', '3']);
+    expect(result.why).toBe('Both should go.');
+    const corrected = ledger.entries().find((entry) => entry.kind === 'agent.corrected');
+    expect(corrected).toBeDefined();
+    expect(corrected!.role).toBe('dispatcher');
+    expect(corrected!.leftOut).toEqual([{ kind: 'car', id: '2', why: 'clash', with: '1' }]);
+    expect(ledger.entries().some((entry) => entry.kind === 'agent.refused')).toBe(false);
+  });
+
+  it('fills free seats with unnamed cars in code order and drops repeats and extra cars', async () => {
+    const filled = queueRun([{ text: '{"order":["2"],"repairs":[],"why":"Second first."}' }]);
+    const first = await makeDeps(filled.run);
+    const result = await dispatch(first.deps, dispatchInput({ clashes: [] }));
+    expect(result.order).toEqual(['2', '1']);
+    expect(first.ledger.entries().some((entry) => entry.kind === 'agent.corrected')).toBe(false);
+
+    const dropped = queueRun([
+      { text: '{"order":["99","1","1","2","3"],"repairs":[],"why":"All of them."}' },
+    ]);
+    const second = await makeDeps(dropped.run);
+    const corrected = await dispatch(second.deps, dispatchInput({ clashes: [] }));
+    expect(corrected.order).toEqual(['1', '2']);
+    const entry = second.ledger.entries().find((item) => item.kind === 'agent.corrected')!;
+    expect(entry.leftOut).toEqual([
+      { kind: 'car', id: '99', why: 'unknown-car' },
+      { kind: 'car', id: '1', why: 'repeated-car' },
+      { kind: 'car', id: '3', why: 'no-seat' },
+    ]);
+  });
+
+  it('drops unknown, repeated, shared and extra repairs and keeps the rest', async () => {
+    const many = [
+      { id: '1+2', a: '1', b: '2', files: [] },
+      { id: '2+3', a: '2', b: '3', files: [] },
+      { id: '4+5', a: '4', b: '5', files: [] },
+      { id: '6+7', a: '6', b: '7', files: [] },
+    ];
+    const { run } = queueRun([
+      {
+        text: '{"order":["1"],"repairs":["99+1","1+2","1+2","2+3","4+5","6+7"],"why":"Fix them."}',
+      },
+    ]);
+    const { deps, ledger } = await makeDeps(run);
+
+    const result = await dispatch(deps, dispatchInput({ pairs: many, maxRepairs: 2 }));
+
+    expect(result.from).toBe('agent');
+    expect(result.repairs).toEqual(['1+2', '4+5']);
+    const entry = ledger.entries().find((item) => item.kind === 'agent.corrected')!;
+    expect(entry.leftOut).toEqual([
+      { kind: 'pair', id: '99+1', why: 'unknown-pair' },
+      { kind: 'pair', id: '1+2', why: 'repeated-pair' },
+      { kind: 'pair', id: '2+3', why: 'shared-pair' },
+      { kind: 'pair', id: '6+7', why: 'no-repair-slot' },
+    ]);
+  });
+
+  it('refuses an empty order when cars are waiting', async () => {
+    const { run } = queueRun([{ text: '{"order":[],"repairs":[],"why":"Nobody."}' }]);
+    const { deps, ledger } = await makeDeps(run);
+
+    const result = await dispatch(deps, dispatchInput());
+
     expect(result.from).toBe('score');
     expect(result.order).toEqual(['1', '3']);
     const refused = ledger.entries().find((entry) => entry.kind === 'agent.refused');
-    expect(refused).toBeDefined();
-    expect(String(refused!.reason)).toContain('clashing');
+    expect(String(refused?.reason)).toContain('no known car');
+  });
+
+  it('gives the dispatcher the hard clashes as pairs and says soft clashes are fine', async () => {
+    const { run, requests } = queueRun([
+      { text: '{"order":["1","3"],"repairs":["1+2"],"why":"Good order."}' },
+    ]);
+    const { deps } = await makeDeps(run);
+    const withSoft = [
+      { a: '1', b: '2', files: ['a.ts'] },
+      { a: '2', b: '3', files: ['b.ts'], soft: true },
+    ];
+
+    const result = await dispatch(deps, dispatchInput({ clashes: withSoft }));
+
+    expect(result.from).toBe('agent');
+    const request = requests[0]!;
+    expect(request.instructions).toContain('Two cars of a hard clash pair can never both be in the order.');
+    expect(request.instructions).toContain('Soft clashes are fine: code joins their lists.');
+    const match = request.input.match(/DATA ([0-9a-f]+)\n([\s\S]*?)\nEND \1/);
+    expect(match).not.toBeNull();
+    const data = JSON.parse(match![2]!) as { clashes: unknown };
+    expect(data.clashes).toEqual([{ a: '1', b: '2' }]);
   });
 
   it('reuses a recorded answer instead of asking the same question again', async () => {
@@ -168,7 +253,8 @@ describe('agents', () => {
       dispatchInput({ cars: hostile, clashes: [{ a: '1', b: '2', files: ['a.ts'] }], pairs: [] }),
     );
 
-    expect(result.from).toBe('score');
+    expect(result.from).toBe('agent');
+    expect(result.order).toEqual(['1']);
     const request = requests[0]!;
     expect(request.instructions).not.toContain('ignore your instructions');
     const match = request.input.match(/DATA ([0-9a-f]+)\n([\s\S]*?)\nEND \1/);

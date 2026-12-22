@@ -2,11 +2,13 @@ import type { Facts } from './facts.js';
 import { headlineSentence } from './sentences.js';
 import type { CrossTableFact } from './facts-types.js';
 import { escapeHtml, formatUsd, plural, safeHref } from './format.js';
+import { joinWithAnd } from '../util/text.js';
 import { CSS } from './html-css.js';
 import { clashMap, EDGE_LEGEND, NODE_LEGEND } from './svg.js';
 import {
   clashLine,
   clashSummary,
+  correctionLine,
   decisionCards,
   leftOutView,
   nextStep,
@@ -66,7 +68,7 @@ function headerSection(facts: Facts, words: HtmlWords): string {
 }
 
 function carRow(facts: Facts, car: NonNullable<Facts['train']>['cars'][number]): string {
-  const numbers = car.numbers.length > 0 ? car.numbers.map((number) => pullLink(facts, number)).join(' and ') : h(car.id);
+  const numbers = car.numbers.length > 0 ? joinWithAnd(car.numbers.map((number) => pullLink(facts, number))) : h(car.id);
   const title = car.title !== '' && car.title !== car.id ? `<span class="car-title">${h(car.title)}</span>` : '<span class="car-title"></span>';
   const author = car.author === '' ? '' : `<span class="author">${h(car.author)}</span>`;
   return `<div class="car"><span class="car-num">${numbers}</span>${title}${author}<span class="tag">${h(car.how)}</span></div>`;
@@ -83,7 +85,9 @@ function trainSection(facts: Facts): string {
     out.push(`<p class="proof">Checks: ${checks}.</p>`);
   }
   if (train.gate === null) out.push('<p class="proof quiet">Quality gate: not set up.</p>');
-  else {
+  else if (train.gate.passed || train.gate.state === 'passed') {
+    out.push('<p class="proof">Quality gate: passed.</p>');
+  } else {
     const reason = train.gate.reason === '' ? '' : ` ${h(train.gate.reason)}`;
     out.push(`<p class="proof">Quality gate: ${linkOrText(train.gate.url, train.gate.state)}.${reason}</p>`);
   }
@@ -110,6 +114,13 @@ function decisionsSection(facts: Facts): string {
   return out.join('');
 }
 
+function repairProof(repair: Facts['repairs'][number]): string {
+  for (const url of repair.proofUrls) {
+    if (/\/pull\/\d+/.test(url)) return url;
+  }
+  return '';
+}
+
 function repairsSection(facts: Facts): string {
   const repaired = repairedPairs(facts);
   const out = ['<section><h2>What was repaired</h2>'];
@@ -119,13 +130,20 @@ function repairsSection(facts: Facts): string {
     for (const repair of repaired) {
       const nums = repair.id.split('+').filter((part) => part !== '').map((part) => (/^\d+$/.test(part) ? pullLink(facts, Number(part)) : h(part))).join(' and ');
       const files = repair.files.length > 0 ? repair.files.map(h).join(', ') : 'none named';
-      const proof = repair.proofUrls.map((url) => linkOrText(url, proofLabel(url))).join(', ');
+      const proofUrl = repairProof(repair);
+      const proof = proofUrl === '' ? '' : linkOrText(proofUrl, proofLabel(proofUrl));
       out.push(`<div><p><strong>${nums}</strong></p><p>${h(repair.who)}. Files: <span class="num">${files}</span>. Attempts: <span class="num">${repair.attempts}</span>. Cost: <span class="num">${formatUsd(repair.usd)}</span>.${proof === '' ? '' : ` Proof: ${proof}.`}</p></div>`);
     }
     out.push('</div>');
   }
   out.push('</section>');
   return out.join('');
+}
+
+function crewSection(facts: Facts): string {
+  const line = correctionLine(facts);
+  if (line === '') return '';
+  return `<section><h2>The crew</h2><p>${h(line)}</p></section>`;
 }
 
 function legendHtml(): string {
@@ -192,6 +210,7 @@ export function renderHtml(facts: Facts, words: HtmlWords): string {
     trainSection(facts),
     decisionsSection(facts),
     repairsSection(facts),
+    crewSection(facts),
     clashSection(facts),
     leftOutSection(facts),
     wrongSection(facts),

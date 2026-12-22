@@ -12,7 +12,8 @@ export interface DispatcherCar {
 export interface DispatcherClash {
   a: string;
   b: string;
-  files: string[];
+  files?: string[];
+  soft?: boolean;
 }
 
 export interface DispatcherPair {
@@ -30,6 +31,13 @@ export interface DispatchInput {
   maxRepairs: number;
 }
 
+export interface Correction {
+  kind: 'car' | 'pair';
+  id: string;
+  why: string;
+  with?: string;
+}
+
 export interface Dispatched {
   order: string[];
   repairs: string[];
@@ -43,10 +51,16 @@ interface Proposal {
   why: string;
 }
 
+interface Corrected<T> {
+  value: T[];
+  leftOut: Correction[];
+}
+
 const INSTRUCTIONS = [
   'You are the dispatcher for a night train of pull requests.',
   'Choose which cars board in the order they should board, and which clashing pairs to repair first.',
-  'A train may not hold two clashing cars.',
+  'Hard clashes are listed as a short list of pairs of car ids. Two cars of a hard clash pair can never both be in the order.',
+  'Soft clashes are fine: code joins their lists.',
   'Prefer approved, older and smaller cars, and a longer train when it fits.',
   'Answer with one JSON object with keys order (car ids in boarding order), repairs (pair ids in repair order) and why (one or two short sentences).',
 ].join(' ');
@@ -76,51 +90,131 @@ function parseProposal(value: unknown): Proposal {
   };
 }
 
-function refusalOf(proposal: Proposal, input: DispatchInput): string {
+function hardKeys(clashes: readonly DispatcherClash[]): Set<string> {
+  const keys = new Set<string>();
+  for (const clash of clashes) {
+    if (clash.soft === true) continue;
+    keys.add(pairKey(clash.a, clash.b));
+  }
+  return keys;
+}
+
+function clashWith(order: readonly string[], id: string, keys: ReadonlySet<string>): string | null {
+  for (const seated of order) {
+    if (keys.has(pairKey(seated, id))) return seated;
+  }
+  return null;
+}
+
+function seatProposed(
+  proposal: Proposal,
+  input: DispatchInput,
+  keys: ReadonlySet<string>,
+): { order: string[]; leftOut: Correction[] } {
   const carIds = new Set(input.cars.map((car) => car.id));
-  const pairIds = new Set(input.pairs.map((pair) => pair.id));
-  const seenCars = new Set<string>();
+  const max = Math.max(0, input.maxCars);
+  const seen = new Set<string>();
+  const order: string[] = [];
+  const leftOut: Correction[] = [];
   for (const id of proposal.order) {
-    if (!carIds.has(id)) return `unknown car ${id}`;
-    if (seenCars.has(id)) return `repeated car ${id}`;
-    seenCars.add(id);
+    if (!carIds.has(id)) {
+      leftOut.push({ kind: 'car', id, why: 'unknown-car' });
+      continue;
+    }
+    if (seen.has(id)) {
+      leftOut.push({ kind: 'car', id, why: 'repeated-car' });
+      continue;
+    }
+    seen.add(id);
+    if (order.length >= max) {
+      leftOut.push({ kind: 'car', id, why: 'no-seat' });
+      continue;
+    }
+    const clash = clashWith(order, id, keys);
+    if (clash !== null) {
+      leftOut.push({ kind: 'car', id, why: 'clash', with: clash });
+      continue;
+    }
+    order.push(id);
   }
-  const seenPairs = new Set<string>();
+  return { order, leftOut };
+}
+
+function fillSeats(
+  start: readonly string[],
+  proposal: Proposal,
+  input: DispatchInput,
+  keys: ReadonlySet<string>,
+): string[] {
+  const order = [...start];
+  const named = new Set(proposal.order);
+  const max = Math.max(0, input.maxCars);
+  for (const car of input.cars) {
+    if (order.length >= max) break;
+    if (named.has(car.id)) continue;
+    if (clashWith(order, car.id, keys) !== null) continue;
+    order.push(car.id);
+  }
+  return order;
+}
+
+function correctOrder(proposal: Proposal, input: DispatchInput): { order: string[]; leftOut: Correction[] } {
+  const keys = hardKeys(input.clashes);
+  const seated = seatProposed(proposal, input, keys);
+  return {
+    order: fillSeats(seated.order, proposal, input, keys),
+    leftOut: seated.leftOut,
+  };
+}
+
+function correctRepairs(proposal: Proposal, input: DispatchInput): Corrected<string> {
+  const byId = new Map(input.pairs.map((pair) => [pair.id, pair]));
+  const max = Math.max(0, input.maxRepairs);
+  const seen = new Set<string>();
+  const used = new Set<string>();
+  const repairs: string[] = [];
+  const leftOut: Correction[] = [];
   for (const id of proposal.repairs) {
-    if (!pairIds.has(id)) return `unknown pair ${id}`;
-    if (seenPairs.has(id)) return `repeated pair ${id}`;
-    seenPairs.add(id);
-  }
-  if (proposal.order.length > input.maxCars) {
-    return `order holds ${proposal.order.length} cars, more than ${input.maxCars}`;
-  }
-  if (proposal.repairs.length > input.maxRepairs) {
-    return `repairs holds ${proposal.repairs.length} pairs, more than ${input.maxRepairs}`;
-  }
-  const clashKeys = new Set(input.clashes.map((clash) => pairKey(clash.a, clash.b)));
-  for (let i = 0; i < proposal.order.length; i += 1) {
-    for (let j = i + 1; j < proposal.order.length; j += 1) {
-      const a = proposal.order[i]!;
-      const b = proposal.order[j]!;
-      if (clashKeys.has(pairKey(a, b))) return `order holds clashing cars ${a} and ${b}`;
+    if (seen.has(id)) {
+      leftOut.push({ kind: 'pair', id, why: 'repeated-pair' });
+      continue;
     }
-  }
-  if (proposal.order.length < input.maxCars) {
-    for (const car of input.cars) {
-      if (seenCars.has(car.id)) continue;
-      const clashesWithOrder = proposal.order.some((id) => clashKeys.has(pairKey(id, car.id)));
-      if (!clashesWithOrder) return `dropped car ${car.id} without room as the reason`;
+    const pair = byId.get(id);
+    if (pair === undefined) {
+      leftOut.push({ kind: 'pair', id, why: 'unknown-pair' });
+      continue;
     }
+    seen.add(id);
+    if (repairs.length >= max) {
+      leftOut.push({ kind: 'pair', id, why: 'no-repair-slot' });
+      continue;
+    }
+    if (used.has(pair.a) || used.has(pair.b)) {
+      leftOut.push({ kind: 'pair', id, why: 'shared-pair' });
+      continue;
+    }
+    repairs.push(id);
+    used.add(pair.a);
+    used.add(pair.b);
   }
-  return '';
+  return { value: repairs, leftOut };
+}
+
+function noKnownCarReason(proposal: Proposal, input: DispatchInput): string {
+  if (input.cars.length === 0) return '';
+  const carIds = new Set(input.cars.map((car) => car.id));
+  if (proposal.order.length === 0) return 'the order names no known car';
+  if (proposal.order.some((id) => carIds.has(id))) return '';
+  const unknown = proposal.order.find((id) => !carIds.has(id)) ?? proposal.order[0]!;
+  return `unknown car ${unknown}`;
 }
 
 function scoreOrder(input: DispatchInput): string[] {
-  const clashKeys = new Set(input.clashes.map((clash) => pairKey(clash.a, clash.b)));
+  const keys = hardKeys(input.clashes);
   const order: string[] = [];
   for (const car of input.cars) {
     if (order.length >= Math.max(0, input.maxCars)) break;
-    if (order.some((id) => clashKeys.has(pairKey(id, car.id)))) continue;
+    if (clashWith(order, car.id, keys) !== null) continue;
     order.push(car.id);
   }
   return order;
@@ -130,13 +224,42 @@ function scoreRepairs(input: DispatchInput): string[] {
   return input.pairs.slice(0, Math.max(0, input.maxRepairs)).map((pair) => pair.id);
 }
 
+function refused(deps: AskDeps, input: DispatchInput, reason: string): Dispatched {
+  deps.ledger.write('agent.refused', { role: 'dispatcher', reason });
+  return {
+    order: scoreOrder(input),
+    repairs: scoreRepairs(input),
+    why: shorten(`The proposal was refused: ${reason}.`, 300),
+    from: 'score',
+  };
+}
+
+function logCorrected(deps: AskDeps, leftOut: readonly Correction[]): void {
+  if (leftOut.length === 0) return;
+  const signature = JSON.stringify(leftOut);
+  const exists = deps.ledger
+    .entries()
+    .some((entry) =>
+      entry.kind === 'agent.corrected' &&
+      entry.role === 'dispatcher' &&
+      JSON.stringify(entry.leftOut) === signature,
+    );
+  if (!exists) deps.ledger.write('agent.corrected', { role: 'dispatcher', leftOut });
+}
+
+function hardClashData(input: DispatchInput): { a: string; b: string }[] {
+  return input.clashes
+    .filter((clash) => clash.soft !== true)
+    .map((clash) => ({ a: clash.a, b: clash.b }));
+}
+
 export async function dispatch(deps: AskDeps, input: DispatchInput): Promise<Dispatched> {
   const asked = await ask(deps, {
     role: 'dispatcher',
     instructions: INSTRUCTIONS,
     data: {
       cars: input.cars,
-      clashes: input.clashes,
+      clashes: hardClashData(input),
       pairs: input.pairs,
       maxCars: input.maxCars,
       maxRepairs: input.maxRepairs,
@@ -144,24 +267,18 @@ export async function dispatch(deps: AskDeps, input: DispatchInput): Promise<Dis
     parse: parseProposal,
   });
 
-  let reason = '';
-  if (asked.value === null) reason = asked.problem === '' ? 'no answer' : asked.problem;
-  else reason = refusalOf(asked.value, input);
-
-  if (reason !== '' || asked.value === null) {
-    const text = reason === '' ? 'no answer' : reason;
-    deps.ledger.write('agent.refused', { role: 'dispatcher', reason: text });
-    return {
-      order: scoreOrder(input),
-      repairs: scoreRepairs(input),
-      why: shorten(`The proposal was refused: ${text}.`, 300),
-      from: 'score',
-    };
+  if (asked.value === null) {
+    return refused(deps, input, asked.problem === '' ? 'no answer' : asked.problem);
   }
+  const unreadable = noKnownCarReason(asked.value, input);
+  if (unreadable !== '') return refused(deps, input, unreadable);
 
+  const order = correctOrder(asked.value, input);
+  const repairs = correctRepairs(asked.value, input);
+  logCorrected(deps, [...order.leftOut, ...repairs.leftOut]);
   return {
-    order: asked.value.order,
-    repairs: asked.value.repairs,
+    order: order.order,
+    repairs: repairs.value,
     why: shorten(asked.value.why, 300),
     from: 'agent',
   };

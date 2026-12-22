@@ -20,6 +20,10 @@ export const CONDUCTOR_INSTRUCTIONS = [
 
 const FALLBACK = ['decide', 'repaired', 'gate'];
 
+function offerable(sentences: readonly SentenceChoice[]): SentenceChoice[] {
+  return sentences.filter((sentence) => sentence.id !== 'ready-train' && sentence.id !== 'no-train');
+}
+
 function fallbackIds(sentences: readonly SentenceChoice[]): string[] {
   const present = new Set(sentences.map((sentence) => sentence.id));
   const picked = FALLBACK.filter((id) => present.has(id));
@@ -60,19 +64,22 @@ function parseChoice(sentences: readonly SentenceChoice[]): (value: unknown) => 
 }
 
 export function conductorFallback(sentences: readonly SentenceChoice[]): Announced {
-  return { ids: fallbackIds(sentences), why: '', from: 'template' };
+  const offered = offerable(sentences);
+  return { ids: fallbackIds(offered), why: '', from: 'template' };
 }
 
 export async function announce(
   deps: AskDeps,
   sentences: readonly SentenceChoice[],
 ): Promise<Announced> {
+  const offered = offerable(sentences);
+  if (offered.length === 0) return conductorFallback(offered);
   const asked = await ask(deps, {
     role: 'conductor',
     instructions: CONDUCTOR_INSTRUCTIONS,
-    data: { sentences: sentences.map(({ id, text }) => ({ id, text })) },
-    parse: parseChoice(sentences),
+    data: { sentences: offered.map(({ id, text }) => ({ id, text })) },
+    parse: parseChoice(offered),
   });
-  if (asked.value === null) return conductorFallback(sentences);
+  if (asked.value === null) return conductorFallback(offered);
   return { ids: asked.value.ids, why: asked.value.why, from: 'agent' };
 }

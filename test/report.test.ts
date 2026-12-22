@@ -614,4 +614,129 @@ describe('morning report', () => {
     const afterLedger = await readFile(join(runDir, 'ledger.jsonl'), 'utf8');
     expect(afterLedger.split('report.words').length - 1).toBe(before);
   });
+
+  it('writes one passed gate line, one proof and sub-items for repaired and joined cars', () => {
+    const entries: Entry[] = [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', {
+        open: 3,
+        read: 3,
+        ready: [
+          { number: 1740, title: 'Fix tuple end', author: 'alice' },
+          { number: 1837, title: 'Add recursion', author: 'bob' },
+          { number: 101, title: 'Join the lists', author: 'carol' },
+        ],
+        clashes: [],
+      }),
+      entry(3, '2024-01-01T22:02:00.000Z', 'repair.done', {
+        id: '1740+1837',
+        outcome: 'repaired',
+        how: 'tirion',
+        files: ['src/a.ts'],
+        car: { id: '1740+1837', numbers: [1740, 1837], title: 'Repair the clash' },
+        proof: {
+          sha: 'pairsha',
+          branch: 'first-train/pair-abc123def456',
+          pull: 11,
+          pullUrl: 'https://github.com/owner/repo/pull/11',
+        },
+        attempts: [{ attempt: 1, outcome: 'accepted' }],
+        usd: 0.1,
+      }),
+      entry(4, '2024-01-01T22:03:00.000Z', 'checks.done', {
+        sha: 'pairsha',
+        branch: 'first-train/pair-abc123def456',
+        pull: 11,
+        pullUrl: 'https://github.com/owner/repo/pull/11',
+        runUrl: 'https://github.com/owner/repo/actions/runs/9',
+        finished: true,
+        checks: { results: [] },
+      }),
+      entry(5, '2024-01-01T22:04:00.000Z', 'train.joined', { car: '101', files: ['CHANGELOG.md'] }),
+      entry(6, '2024-01-01T22:05:00.000Z', 'train.done', {
+        outcome: 'ready',
+        branch: 'first-train/abc123def456',
+        sha: 'trainsha',
+        pull: 12,
+        pullUrl: 'https://github.com/owner/repo/pull/12',
+        ids: ['1740+1837', '101'],
+        cars: [
+          { id: '1740+1837', numbers: [1740, 1837], title: 'Repair the clash' },
+          { id: '101', numbers: [101], title: 'Join the lists' },
+        ],
+        tries: 1,
+      }),
+      entry(7, '2024-01-01T22:06:00.000Z', 'gate.done', {
+        sha: 'trainsha',
+        pull: 12,
+        gate: { state: 'passed', passed: true, reason: 'The quality gate passed.' },
+      }),
+    ];
+    const facts = readFacts(entries, { queue: 'owner/repo', repo: 'owner/repo' });
+    const md = renderMarkdown(facts, { headline: 'Report', text: 'Text.' });
+    expect(md.match(/Quality gate: passed\./g)).toHaveLength(1);
+    expect(md).not.toContain('The quality gate passed.');
+    expect(md.match(/Proof: pull request 11\./g)).toHaveLength(1);
+    expect(md).not.toContain('Proof: proof');
+    expect(md).toContain('- 1740 and 1837, repaired by Tirion:');
+    expect(md).toContain('  - Fix tuple end, alice');
+    expect(md).toContain('  - Add recursion, bob');
+    expect(md).toContain('- 101, lists joined by code:');
+    expect(md).toContain('  - Join the lists, carol');
+  });
+
+  it('labels a lists-only repair as lists joined by code in markdown', () => {
+    const entries: Entry[] = [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', {
+        open: 2,
+        read: 2,
+        ready: [
+          { number: 12, title: 'First title', author: 'alice' },
+          { number: 13, title: 'Second title', author: 'bob' },
+        ],
+        clashes: [],
+      }),
+      entry(3, '2024-01-01T22:02:00.000Z', 'repair.done', {
+        id: '12+13',
+        outcome: 'repaired',
+        how: 'lists',
+        files: ['CHANGELOG.md'],
+        car: { id: '12+13', numbers: [12, 13], title: 'Repair the clash' },
+        attempts: [{ attempt: 1, outcome: 'accepted' }],
+        usd: 0,
+      }),
+      entry(4, '2024-01-01T22:03:00.000Z', 'train.done', {
+        outcome: 'ready',
+        branch: 'first-train/abc123def456',
+        sha: 'trainsha',
+        pull: 12,
+        ids: ['12+13'],
+        cars: [{ id: '12+13', numbers: [12, 13], title: 'Repair the clash' }],
+      }),
+    ];
+    const facts = readFacts(entries, { queue: 'owner/repo', repo: 'owner/repo' });
+    const md = renderMarkdown(facts, { headline: 'Report', text: 'Text.' });
+    expect(md).toContain('- 12 and 13, lists joined by code:');
+    expect(md).toContain('  - First title, alice');
+    expect(md).toContain('  - Second title, bob');
+  });
+
+  it('prints one crew line when the dispatcher plan was corrected', () => {
+    const entries: Entry[] = [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', { open: 0, read: 0, ready: [], clashes: [] }),
+      entry(3, '2024-01-01T22:02:00.000Z', 'agent.corrected', {
+        role: 'dispatcher',
+        leftOut: [{ kind: 'car', id: '1520', why: 'clash', with: '1829' }],
+      }),
+    ];
+    const facts = readFacts(entries, { queue: 'owner/repo', repo: 'owner/repo' });
+    const md = renderMarkdown(facts, { headline: 'Report', text: 'Text.' });
+    const html = renderHtml(facts, { headline: 'Report', text: 'Text.' });
+    const line = 'The Dispatcher seated 1829 and 1520 together. They clash, so code left 1520 out.';
+    expect(md).toContain('## The crew');
+    expect(md).toContain(line);
+    expect(html).toContain(line);
+  });
 });

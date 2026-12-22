@@ -6,7 +6,7 @@ import type { Ledger } from '../ledger/ledger.js';
 import { announce } from '../crew/conductor.js';
 import { readFacts, type Facts } from './facts.js';
 import { defaultWords, usableWords, type ReportWords } from './format.js';
-import { fallbackIds, headlineSentence, sentenceText, sentencesHash, trueSentences } from './sentences.js';
+import { fallbackIds, headlineSentence, offeredSentences, sentenceText, sentencesHash, trueSentences } from './sentences.js';
 import { renderHtml } from './html.js';
 import { renderMarkdown } from './markdown.js';
 
@@ -51,31 +51,33 @@ export async function ensureWords(input: {
   allowModel?: boolean;
 }): Promise<ReportWords> {
   const sentences = trueSentences(input.facts);
+  const offered = offeredSentences(input.facts);
   const hash = sentencesHash(sentences);
+  const headline = headlineSentence(input.facts);
   const stored = input.facts.words;
-  if (usableWords(stored) && stored.hash === hash) {
-    return { ...stored, headline: headlineSentence(input.facts) };
+  if (usableWords(stored) && stored.hash === hash && !stored.text.includes(headline)) {
+    return { ...stored, headline };
   }
-  let ids = fallbackIds(sentences);
+  let ids = fallbackIds(offered);
   let why = '';
   let from: 'agent' | 'template' = 'template';
   const allowed = input.allowModel !== false;
-  if (allowed && hasModelKey(input.config, input.modelKeys)) {
+  if (allowed && offered.length > 0 && hasModelKey(input.config, input.modelKeys)) {
     const announced = await announce(
       {
         model: input.config.models.crew,
         modelKeys: input.modelKeys,
         ledger: input.ledger,
       },
-      sentences,
+      offered,
     );
     ids = announced.ids;
     why = announced.why;
     from = announced.from;
   }
   const words: ReportWords = {
-    headline: headlineSentence(input.facts),
-    text: sentenceText(sentences, ids),
+    headline,
+    text: sentenceText(offered, ids),
     from,
     ids,
     hash,

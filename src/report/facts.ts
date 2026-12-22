@@ -2,6 +2,7 @@ import type { Entry } from '../ledger/ledger.js';
 import { readErrors, readPulls, readRefused, readSpend, readTimes, readWords, markRepaired } from './facts-counts.js';
 import { readDecisions } from './facts-decisions.js';
 import { str } from './facts-helpers.js';
+import { readCorrections } from './facts-corrections.js';
 import { readLeftOut, readRivals } from './facts-people.js';
 import { readRepairs } from './facts-repairs.js';
 import { readTitleMaps } from './facts-titles.js';
@@ -53,6 +54,7 @@ export function readFacts(entries: readonly Entry[], options: { queue: string; r
     repairs,
     rivals,
     leftOut,
+    corrections: readCorrections(entries),
     refused: readRefused(entries),
     checksRun: pulled.checksRun,
     checksSeq: pulled.checksSeq,

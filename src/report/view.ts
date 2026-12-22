@@ -1,4 +1,4 @@
-import type { ClashFact, CrossTableFact, DecisionFact, Facts } from './facts.js';
+import type { ClashFact, CorrectionLeftOut, CrossTableFact, DecisionFact, Facts } from './facts.js';
 import { capWords, firstSentence, formatSeconds, formatUsd, formatWhen, gapText, plainSentence, plural } from './format.js';
 import { leftOutGroups, leftOutTotal, type LeftOutGroup } from './leftout.js';
 import { errorSentence, refusedSentence } from './rules.js';
@@ -98,6 +98,48 @@ function nameList(numbers: readonly string[]): string {
   if (numbers.length === 0) return '';
   if (numbers.length === 1) return numbers[0]!;
   return `${numbers.slice(0, -1).join(', ')} and ${numbers[numbers.length - 1]!}`;
+}
+
+function roleName(role: string): string {
+  return role === '' ? 'Agent' : role[0]!.toUpperCase() + role.slice(1);
+}
+
+function correctionSentence(role: string, item: CorrectionLeftOut): string {
+  const who = roleName(role);
+  if (item.why === 'clash') {
+    const seated = item.with ?? '';
+    return `The ${who} seated ${seated} and ${item.id} together. They clash, so code left ${item.id} out.`;
+  }
+  if (item.why === 'unknown-car') {
+    return `The ${who} named ${item.id}, which is not a car in this round, so code left it out.`;
+  }
+  if (item.why === 'repeated-car') {
+    return `The ${who} named ${item.id} twice, so code left the second out.`;
+  }
+  if (item.why === 'no-seat') {
+    return `The ${who} named ${item.id} when the seats were full, so code left it out.`;
+  }
+  if (item.why === 'unknown-pair') {
+    return `The ${who} named repair ${item.id}, which is not a pair to repair, so code left it out.`;
+  }
+  if (item.why === 'repeated-pair') {
+    return `The ${who} named repair ${item.id} twice, so code left the second out.`;
+  }
+  if (item.why === 'shared-pair') {
+    return `The ${who} chose repair ${item.id} as well as a pair that shares one of its pull requests, so code left it out.`;
+  }
+  if (item.why === 'no-repair-slot') {
+    return `The ${who} chose repair ${item.id} after the repair limit, so code left it out.`;
+  }
+  return `The ${who} chose ${item.id}, so code left it out.`;
+}
+
+export function correctionLine(facts: Facts): string {
+  const parts: string[] = [];
+  for (const fact of facts.corrections) {
+    for (const item of fact.leftOut) parts.push(correctionSentence(fact.role, item));
+  }
+  return parts.join(' ');
 }
 
 export function wrongItems(facts: Facts): WrongItem[] {

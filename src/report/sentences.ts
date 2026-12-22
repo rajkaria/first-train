@@ -1,5 +1,5 @@
 import type { Facts, LeftOutFact } from './facts.js';
-import { shortHash } from '../util/text.js';
+import { joinWithAnd, shortHash, shorten } from '../util/text.js';
 
 export interface Sentence {
   id: string;
@@ -85,14 +85,27 @@ export function gateLeftOut(facts: Facts): LeftOutFact[] {
   );
 }
 
-function gateDetail(fact: LeftOutFact): string {
-  const issues = fact.issues ?? [];
-  if (issues.length > 0) return issues.join('; ').replace(/\.$/, '');
-  return fact.reason
+function gateReason(fact: LeftOutFact): string {
+  const clean = fact.reason
+    .trim()
     .replace(/^It was left out:\s*/i, '')
     .replace(/^The quality gate failed:\s*/i, '')
-    .replace(/,\s*the limit is [^.]+/i, '')
     .replace(/\.$/, '');
+  const first = clean.split('; ')[0] ?? '';
+  return first.replace(/ of the new lines /g, ' of its new lines ').trim();
+}
+
+function hasGateDetail(reason: string): boolean {
+  if (reason === '') return false;
+  return !/^\d+ bugs, \d+ vulnerabilities, \d+ code smells$/i.test(reason);
+}
+
+function gateDetail(fact: LeftOutFact): string {
+  const reason = gateReason(fact);
+  if (hasGateDetail(reason)) return shorten(reason, 100);
+  const issue = ((fact.issues ?? [])[0] ?? '').trim().replace(/\.$/, '');
+  if (issue !== '') return shorten(issue, 100);
+  return reason;
 }
 
 function durationText(seconds: number): string {
@@ -117,17 +130,17 @@ function noTrainSentence(facts: Facts): Sentence {
 }
 
 function pairName(id: string): string {
-  return id
+  const parts = id
     .split('+')
     .map((part) => part.trim())
-    .filter((part) => part !== '')
-    .join(' and ') || id;
+    .filter((part) => part !== '');
+  return joinWithAnd(parts) || id;
 }
 
 function repairedSentence(facts: Facts): Sentence | null {
   const repairs = repairedRepairs(facts);
   if (repairs.length === 0) return null;
-  const names = repairs.map((repair) => pairName(repair.id)).join(', ');
+  const names = joinWithAnd(repairs.map((repair) => pairName(repair.id)));
   return {
     id: 'repaired',
     text: `Tirion repaired ${repairs.length} ${plural(repairs.length, 'clash', 'clashes')}: ${names}.`,
@@ -159,7 +172,7 @@ function sameFixSentence(facts: Facts): Sentence | null {
     const pair = pairs[0]!;
     return { id: 'same-fix', text: `${pair.a} and ${pair.b} make the same fix.` };
   }
-  const names = pairs.map((pair) => `${pair.a} and ${pair.b}`).join(', ');
+  const names = joinWithAnd(pairs.map((pair) => `${pair.a} and ${pair.b}`));
   return { id: 'same-fix', text: `${pairs.length} pairs make the same fix: ${names}.` };
 }
 
@@ -169,10 +182,10 @@ function gateSentence(facts: Facts): Sentence | null {
   if (items.length === 1) {
     const item = items[0]!;
     const detail = gateDetail(item);
-    const tail = detail === '' ? '.' : `: ${detail}.`;
+    const tail = detail === '' ? '.' : detail.endsWith('...') ? `: ${detail}` : `: ${detail}.`;
     return { id: 'gate', text: `SonarQube kept ${item.id} out${tail}` };
   }
-  const ids = items.map((item) => item.id).join(', ');
+  const ids = joinWithAnd(items.map((item) => item.id));
   return {
     id: 'gate',
     text: `SonarQube kept ${items.length} pull requests out: ${ids}.`,
@@ -235,6 +248,12 @@ export function trueSentences(facts: Facts): Sentence[] {
     if (sentence !== null) out.push(sentence);
   }
   return out;
+}
+
+export function offeredSentences(facts: Facts): Sentence[] {
+  return trueSentences(facts).filter(
+    (sentence) => sentence.id !== 'ready-train' && sentence.id !== 'no-train',
+  );
 }
 
 export function headlineSentence(facts: Facts): string {

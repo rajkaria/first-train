@@ -1,6 +1,6 @@
 import type { Facts } from './facts.js';
 import { escapeMarkdown } from '../util/text.js';
-import { fallbackIds, headlineSentence, sentenceText, sentencesHash, trueSentences } from './sentences.js';
+import { fallbackIds, headlineSentence, offeredSentences, sentenceText, sentencesHash, trueSentences } from './sentences.js';
 
 export interface ReportWords {
   headline: string;
@@ -98,14 +98,14 @@ function trimTrailingPunctuation(text: string): string {
 }
 
 export function defaultWords(facts: Facts): ReportWords {
-  const sentences = trueSentences(facts);
+  const sentences = offeredSentences(facts);
   const ids = fallbackIds(sentences);
   return {
     headline: headlineSentence(facts),
     text: sentenceText(sentences, ids),
     from: 'template',
     ids,
-    hash: sentencesHash(sentences),
+    hash: sentencesHash(trueSentences(facts)),
     why: '',
   };
 }
@@ -113,8 +113,14 @@ export function defaultWords(facts: Facts): ReportWords {
 export function wordsFor(facts: Facts): ReportWords {
   const sentences = trueSentences(facts);
   const hash = sentencesHash(sentences);
-  if (facts.words !== null && usableWords(facts.words) && facts.words.hash === hash) {
-    return { ...facts.words, headline: headlineSentence(facts) };
+  const headline = headlineSentence(facts);
+  if (
+    facts.words !== null &&
+    usableWords(facts.words) &&
+    facts.words.hash === hash &&
+    !facts.words.text.includes(headline)
+  ) {
+    return { ...facts.words, headline };
   }
   return defaultWords(facts);
 }

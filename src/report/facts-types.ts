@@ -106,6 +106,19 @@ export interface LeftOutFact {
   seq: number;
 }
 
+export interface CorrectionLeftOut {
+  id: string;
+  why: string;
+  kind?: string;
+  with?: string;
+}
+
+export interface CorrectionFact {
+  role: string;
+  leftOut: CorrectionLeftOut[];
+  seq: number;
+}
+
 export interface RefusedFact {
   id: string;
   rule: string;
@@ -162,6 +175,7 @@ export interface Facts {
   repairs: RepairFact[];
   rivals: RivalFact[];
   leftOut: LeftOutFact[];
+  corrections: CorrectionFact[];
   refused: RefusedFact[];
   checksRun: number;
   checksSeq: number | null;

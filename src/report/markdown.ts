@@ -2,9 +2,11 @@ import type { Facts } from './facts.js';
 import { headlineSentence } from './sentences.js';
 import type { CrossTableFact } from './facts-types.js';
 import { escapeMd, formatUsd, plural } from './format.js';
+import { joinWithAnd } from '../util/text.js';
 import {
   clashLine,
   clashSummary,
+  correctionLine,
   decisionCards,
   leftOutView,
   nextStep,
@@ -47,22 +49,46 @@ function nextLine(facts: Facts): string[] {
   return [md(step.text), ''];
 }
 
+function carLabel(facts: Facts, car: NonNullable<Facts['train']>['cars'][number]): string {
+  if (car.how === 'list joined') return 'lists joined by code';
+  const repair = facts.repairs.find((item) => item.id === car.id && item.outcome === 'repaired');
+  if (repair?.how === 'lists') return 'lists joined by code';
+  return 'repaired by Tirion';
+}
+
+function subItem(facts: Facts, number: number): string {
+  const title = facts.titles[String(number)] ?? '';
+  const author = facts.authors[String(number)] ?? '';
+  const text = title === '' ? String(number) : title;
+  const tail = author === '' ? '' : `, ${md(author)}`;
+  return `  - ${md(text)}${tail}`;
+}
+
+function carLines(facts: Facts, car: NonNullable<Facts['train']>['cars'][number]): string[] {
+  const numbers = car.numbers.length > 0 ? car.numbers : [Number(car.id)];
+  if (car.numbers.length > 1 || car.how === 'list joined') {
+    const label = car.numbers.length > 1 ? carLabel(facts, car) : 'lists joined by code';
+    const out = [`- ${joinWithAnd(numbers.map(String))}, ${label}:`];
+    for (const number of numbers) out.push(subItem(facts, number));
+    return out;
+  }
+  const title = car.title !== '' && car.title !== car.id ? ` ${md(car.title)}` : '';
+  const author = car.author === '' ? '' : `, ${md(car.author)}`;
+  return [`- ${joinWithAnd(numbers.map(String))}${title}${author} (${md(car.how)})`];
+}
+
 function trainSection(facts: Facts): string[] {
   const train = facts.train;
   if (train === null) return [];
   const out = ['## On the train', ''];
   if (train.cars.length === 0) out.push('No car is on the train.');
-  for (const car of train.cars) {
-    const numbers = car.numbers.length > 0 ? car.numbers.join(' and ') : md(car.id);
-    const title = car.title !== '' && car.title !== car.id ? ` ${md(car.title)}` : '';
-    const author = car.author === '' ? '' : `, ${md(car.author)}`;
-    out.push(`- ${numbers}${title}${author} (${md(car.how)})`);
-  }
+  for (const car of train.cars) out.push(...carLines(facts, car));
   if (train.checks.length > 0) {
     const checks = train.checks.map((check) => `${md(check.name)}: ${md(check.state)}`).join(', ');
     out.push(`Checks: ${checks}.`);
   }
   if (train.gate === null) out.push('Quality gate: not set up.');
+  else if (train.gate.passed || train.gate.state === 'passed') out.push('Quality gate: passed.');
   else {
     const reason = train.gate.reason === '' ? '' : ` ${md(train.gate.reason)}`;
     out.push(`Quality gate: ${md(train.gate.state)}.${reason}`);
@@ -95,18 +121,32 @@ function decisionsSection(facts: Facts): string[] {
   return out;
 }
 
+function repairProof(repair: Facts['repairs'][number]): string {
+  for (const url of repair.proofUrls) {
+    if (/\/pull\/\d+/.test(url)) return proofLabel(url);
+  }
+  return '';
+}
+
 function repairsSection(facts: Facts): string[] {
   const out = ['## What was repaired', ''];
   const repaired = repairedPairs(facts);
   if (repaired.length === 0) return [...out, 'No pair was repaired.', ''];
   for (const repair of repaired) {
-    const nums = repair.id.split('+').filter((part) => part !== '').map(md).join(' and ');
+    const nums = joinWithAnd(repair.id.split('+').filter((part) => part !== ''));
     const files = repair.files.length > 0 ? repair.files.map(md).join(', ') : 'none named';
-    const proof = repair.proofUrls.length === 0 ? '' : ` Proof: ${repair.proofUrls.map(proofLabel).map(md).join(', ')}.`;
-    out.push(`- ${nums}. ${md(repair.who)}. Files: ${files}. Attempts: ${repair.attempts}. Cost: ${formatUsd(repair.usd)}.${proof}`);
+    const label = repairProof(repair);
+    const proof = label === '' ? '' : ` Proof: ${md(label)}.`;
+    out.push(`- ${md(nums)}. ${md(repair.who)}. Files: ${files}. Attempts: ${repair.attempts}. Cost: ${formatUsd(repair.usd)}.${proof}`);
   }
   out.push('');
   return out;
+}
+
+function crewSection(facts: Facts): string[] {
+  const line = correctionLine(facts);
+  if (line === '') return [];
+  return ['## The crew', '', md(line), ''];
 }
 
 function legendLine(): string {
@@ -167,6 +207,7 @@ export function renderMarkdown(facts: Facts, words: MarkdownWords): string {
     ...trainSection(facts),
     ...decisionsSection(facts),
     ...repairsSection(facts),
+    ...crewSection(facts),
     ...clashSection(facts),
     ...leftOutSection(facts),
     ...wrongSection(facts),
