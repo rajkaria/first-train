@@ -2,9 +2,9 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { commitMerge, testMerge, testMerges } from '../src/git/merge.js';
 import { assertSafeRef, fetchRefs, openMirror, resolveSha } from '../src/git/repo.js';
-import { tempSetup } from './helpers/repo.js';
+import { mirrorSetup } from './helpers/repo.js';
 
-const { repo, tempDir } = tempSetup();
+const { repo, tempDir } = mirrorSetup();
 
 describe('testMerge', () => {
   it('merges non-overlapping changes cleanly', async () => {
@@ -60,7 +60,7 @@ describe('testMerge', () => {
     const ours = await t.commitAll('ours');
 
     await t.checkout('theirs');
-    await t.repo.git(['rm', '--quiet', 'f.txt']);
+    await t.source.git(['rm', '--quiet', 'f.txt']);
     const theirs = await t.commitAll('theirs');
 
     const result = await testMerge(t.repo, ours, theirs);

@@ -75,9 +75,13 @@ export async function exportTree(repo: Repo, tree: string, dir: string): Promise
   await mkdir(target, { recursive: true });
 
   await withTempIndex(async (env) => {
-    await repo.git([...EXPORT_CONFIG, 'read-tree', tree], { env });
+    const workEnv = { ...env, GIT_WORK_TREE: target };
+    await repo.git([...EXPORT_CONFIG, '-c', 'core.bare=false', 'read-tree', tree], { env: workEnv });
     const prefix = target.endsWith(sep) ? target : `${target}${sep}`;
-    await repo.git([...EXPORT_CONFIG, 'checkout-index', '-a', `--prefix=${prefix}`], { env });
+    await repo.git(
+      [...EXPORT_CONFIG, '-c', 'core.bare=false', 'checkout-index', '-a', `--prefix=${prefix}`],
+      { env: workEnv },
+    );
   });
 
   await removeInstructions(target);

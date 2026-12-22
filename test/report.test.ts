@@ -1,0 +1,319 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { Entry } from '../src/ledger/ledger.js';
+import { readFacts } from '../src/report/facts.js';
+import { renderHtml } from '../src/report/html.js';
+import { renderMarkdown } from '../src/report/markdown.js';
+import { runReportCommand } from '../src/commands/report.js';
+
+const cleanups: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  await Promise.all(cleanups.splice(0).map((fn) => fn()));
+});
+
+function entry(seq: number, at: string, kind: string, facts: Record<string, unknown> = {}): Entry {
+  return { seq, at, run: 'run-1', kind, ...facts };
+}
+
+function fullLedger(): Entry[] {
+  const hostile = 'Add <script>alert(9)</script> and ](javascript:alert(9))';
+  return [
+    entry(1, '2024-01-01T22:00:00.000Z', 'night.start', {
+      until: '2024-01-02T06:00:00.000Z',
+      restart: false,
+      config: { queue: 'owner/repo', repo: 'owner/repo' },
+    }),
+    entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', {
+      repo: 'owner/repo',
+      baseSha: 'base1234567890',
+      open: 6,
+      read: 5,
+      ready: [
+        { number: 12, title: hostile },
+        { number: 13, title: 'Fix the parser' },
+        { number: 14, title: 'Update docs' },
+      ],
+      notReady: [{ number: 15, reason: 'It is a draft.' }],
+      clashes: [{ a: 12, b: 13, files: ['src/a.ts'] }],
+    }),
+    entry(3, '2024-01-01T22:10:00.000Z', 'repair.done', {
+      id: '12+13',
+      outcome: 'repaired',
+      retryable: false,
+      reason: '',
+      how: 'lists',
+      files: ['src/a.ts'],
+      car: { id: '12+13', numbers: [12, 13], title: 'Repair the clash between 12 and 13' },
+      proof: {
+        sha: 'repairsha',
+        branch: 'first-train/pair-abc123def456',
+        pull: 20,
+        pullUrl: 'https://github.com/owner/repo/pull/20',
+        ok: true,
+      },
+      attempts: [{ attempt: 1, how: 'tirion', outcome: 'accepted', reason: '', usd: 0.25, findings: [] }],
+      usd: 0.5,
+    }),
+    entry(4, '2024-01-01T22:20:00.000Z', 'round.done', {
+      outcome: 'ready',
+      branch: 'first-train/abc123def456',
+      sha: 'trainsha',
+      pull: 21,
+      pullUrl: 'https://github.com/owner/repo/pull/21',
+      ids: ['12+13', '14'],
+      dropped: [{ id: '16', why: { kind: 'gate', issues: ['coverage below target'] } }],
+      repaired: ['12+13'],
+      needsPerson: [{ id: '30+31', reason: 'The detective found the same fix.' }],
+      left: 0,
+      usd: 1.2,
+    }),
+    entry(5, '2024-01-01T22:21:00.000Z', 'train.built', {
+      try: 1,
+      branch: 'first-train/abc123def456',
+      sha: 'trainsha',
+      ids: ['12+13', '14'],
+    }),
+    entry(6, '2024-01-01T22:30:00.000Z', 'train.done', {
+      outcome: 'ready',
+      reason: 'The train is ready to merge.',
+      baseSha: 'base1234567890',
+      branch: 'first-train/abc123def456',
+      sha: 'trainsha',
+      pull: 21,
+      pullUrl: 'https://github.com/owner/repo/pull/21',
+      ids: ['12+13', '14'],
+      tries: 1,
+    }),
+    entry(7, '2024-01-01T22:31:00.000Z', 'checks.done', {
+      sha: 'trainsha',
+      role: 'pair',
+      branch: 'first-train/abc123def456',
+      pull: 21,
+      pullUrl: 'https://github.com/owner/repo/pull/21',
+      finished: true,
+      runUrl: 'https://github.com/owner/repo/actions/runs/7',
+      checks: {
+        sha: 'trainsha',
+        finished: true,
+        runUrl: 'https://github.com/owner/repo/actions/runs/7',
+        results: [
+          { name: 'test', state: 'passed', failures: null, url: 'https://github.com/owner/repo/actions/runs/7/job/1' },
+          { name: 'lint', state: 'passed', failures: null, url: 'https://github.com/owner/repo/actions/runs/7/job/2' },
+        ],
+      },
+    }),
+    entry(8, '2024-01-01T22:32:00.000Z', 'gate.done', {
+      sha: 'trainsha',
+      pull: 21,
+      pullUrl: 'https://github.com/owner/repo/pull/21',
+      gate: {
+        state: 'passed',
+        passed: true,
+        reason: 'The quality gate passed.',
+        sha: 'trainsha',
+        analysedAt: '2024-01-01T22:32:00.000Z',
+        url: 'https://sonarcloud.io/dashboard?id=proj&pullRequest=21',
+      },
+    }),
+    entry(9, '2024-01-01T22:33:00.000Z', 'rival', {
+      id: '30+31',
+      verdict: 'same-fix',
+      a: 30,
+      b: 31,
+      aTitle: 'Fix the date ](javascript:alert(2))',
+      bTitle: 'Fix the date <script>alert(2)</script>',
+      why: 'Both pull requests make the same fix.',
+      sentence: '30 passes the tests of 31.',
+    }),
+    entry(10, '2024-01-01T22:34:00.000Z', 'repair.refused', {
+      id: '40+41',
+      attempt: 1,
+      rule: 'weakened-test',
+      file: 'test/a.test.ts',
+      detail: 'A test was skipped.',
+    }),
+    entry(11, '2024-01-01T22:35:00.000Z', 'agent.asked', {
+      role: 'dispatcher',
+      model: 'deepseek:deepseek-flash',
+      tokensIn: 100,
+      tokensOut: 20,
+      usd: 0.03,
+      priced: true,
+      seconds: 1,
+      problem: '',
+    }),
+    entry(12, '2024-01-01T22:36:00.000Z', 'agent.asked', {
+      role: 'detective',
+      model: 'deepseek:deepseek-flash',
+      tokensIn: 50,
+      tokensOut: 10,
+      usd: 0.02,
+      priced: true,
+      seconds: 1,
+      problem: '',
+    }),
+    entry(13, '2024-01-01T22:37:00.000Z', 'effect.done', {
+      key: 'owner/repo:pull:first-train/abc123def456',
+      what: 'open a pull request from first-train/abc123def456 into main',
+      found: false,
+      result: { number: 21 },
+    }),
+    entry(14, '2024-01-01T22:38:00.000Z', 'effect.done', {
+      key: 'owner/repo:close:first-train/old',
+      what: 'close pull request 19 for first-train/old',
+      found: false,
+      result: { number: 19 },
+    }),
+    entry(15, '2024-01-01T22:39:00.000Z', 'round.failed', {
+      message: 'The checks did not finish.',
+      stack: 'Error: The checks did not finish.',
+    }),
+    entry(16, '2024-01-02T05:59:00.000Z', 'round.same', { reason: 'Same queue.' }),
+    entry(17, '2024-01-02T06:00:00.000Z', 'night.done', { rounds: 2, usd: 1.25 }),
+  ];
+}
+
+function collectNumbers(value: unknown, out: Set<string>): void {
+  if (typeof value === 'number' && Number.isFinite(value)) out.add(String(value));
+  else if (typeof value === 'string') {
+    for (const match of value.match(/\d+(?:\.\d+)?/g) ?? []) out.add(String(Number(match)));
+  } else if (Array.isArray(value)) for (const item of value) collectNumbers(item, out);
+  else if (typeof value === 'object' && value !== null) {
+    for (const item of Object.values(value)) collectNumbers(item, out);
+  }
+}
+
+function visibleHtml(html: string): string {
+  return html
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&[a-z#0-9]+;/gi, ' ');
+}
+
+function outputNumbers(text: string): string[] {
+  return (text.match(/\d+(?:\.\d+)?/g) ?? []).map((token) => String(Number(token)));
+}
+
+describe('morning report', () => {
+  it('renders a full ledger in markdown and html with every fact', () => {
+    const entries = fullLedger();
+    const facts = readFacts(entries, { queue: 'owner/repo', repo: 'owner/repo' });
+    expect(facts.started?.seq).toBe(1);
+    expect(facts.ended?.seq).toBe(17);
+    expect(facts.restarts).toBe(0);
+    expect(facts.rounds.total).toBe(2);
+    expect(facts.rounds.nothingNew).toBe(1);
+    expect(facts.queue).toMatchObject({ open: 6, read: 5, ready: 3, clashPairs: 1, clashingCars: 2 });
+    expect(facts.train?.pull).toBe(21);
+    expect(facts.train?.cars.map((car) => car.id)).toEqual(['12+13', '14']);
+    expect(facts.repairs[0]?.howText).toBe('Code kept both lists');
+    expect(facts.repairs[0]?.proofUrls.length).toBeGreaterThan(0);
+    expect(facts.rivals[0]?.sentence).toBe('30 passes the tests of 31.');
+    expect(facts.leftOut.length).toBeGreaterThan(0);
+    expect(facts.refused[0]?.rule).toBe('weakened-test');
+    expect(facts.checksRun).toBe(1);
+    expect(facts.pullsOpened).toBe(1);
+    expect(facts.pullsClosed).toBe(1);
+    expect(facts.spend.byRole.map((role) => role.role)).toEqual(['dispatcher', 'detective']);
+    expect(facts.errors[0]?.message).toBe('The checks did not finish.');
+    expect(facts.empty).toBe(false);
+
+    const words = { headline: 'The morning report', text: 'One train is ready to merge.' };
+    const md = renderMarkdown(facts, words);
+    const html = renderHtml(facts, words);
+    expect(md).toContain('# The morning report');
+    expect(md).toContain('## 3 pull requests can land now');
+    expect(md).toContain('## Clash map');
+    expect(md).toContain('## Repaired pairs');
+    expect(md).toContain('## Pick one');
+    expect(md).toContain('## Left out');
+    expect(md).toContain('## What First Train itself got wrong');
+    expect(md).toContain('## The numbers');
+    expect(md).toContain('## How each number can be checked');
+    expect(md).toContain('left at the platform');
+    expect(html).toContain('Open the train pull request');
+    expect(html).toContain('<svg');
+    expect(html).toContain('The numbers');
+    expect(md).not.toMatch(/https?:\/\/github\.com/);
+    expect(md).not.toMatch(/#\d/);
+
+    const known = new Set<string>();
+    collectNumbers(facts, known);
+    for (const number of outputNumbers(md)) expect(known.has(number), `md number ${number}`).toBe(true);
+    for (const number of outputNumbers(visibleHtml(html))) {
+      expect(known.has(number), `html number ${number}`).toBe(true);
+    }
+  });
+
+  it('keeps hostile titles harmless in both outputs', () => {
+    const facts = readFacts(fullLedger(), { queue: 'owner/repo', repo: 'owner/repo' });
+    const words = { headline: 'Report', text: 'Text.' };
+    const md = renderMarkdown(facts, words);
+    const html = renderHtml(facts, words);
+    expect(md).not.toContain('<script>');
+    expect(md).not.toContain('](javascript:');
+    expect(html).not.toContain('<script>');
+    expect(html).not.toContain('href="javascript:');
+    expect(html).toContain('&lt;script&gt;');
+  });
+
+  it('reports an empty night honestly', () => {
+    const entries = [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', { open: 0, read: 0, ready: [], clashes: [] }),
+      entry(3, '2024-01-01T22:02:00.000Z', 'round.done', { outcome: 'empty', branch: '', sha: '', pull: 0, ids: [], dropped: [], repaired: [], needsPerson: [], left: 0 }),
+      entry(4, '2024-01-02T06:00:00.000Z', 'night.done', { rounds: 1 }),
+    ];
+    const facts = readFacts(entries, { queue: 'owner/repo', repo: 'owner/repo' });
+    expect(facts.empty).toBe(true);
+    const words = { headline: 'Nothing was ready to leave', text: 'Nothing was ready to leave. The queue had no pull request that could board.' };
+    expect(renderMarkdown(facts, words)).toContain('Nothing was ready to leave');
+    expect(renderHtml(facts, words)).toContain('Nothing was ready to leave');
+  });
+
+  it('says an unfinished run is still running', () => {
+    const entries = [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', { open: 1, read: 1, ready: [{ number: 1, title: 'One' }], clashes: [] }),
+    ];
+    const facts = readFacts(entries, { queue: 'owner/repo', repo: 'owner/repo' });
+    expect(facts.running).toBe(true);
+    const words = { headline: 'Still here', text: 'Work goes on.' };
+    expect(renderMarkdown(facts, words)).toContain('This run is still running.');
+    expect(renderHtml(facts, words)).toContain('This run is still running.');
+  });
+
+  it('writes report files and remembers the opening words', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'first-train-report-'));
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    const runDir = join(dir, 'runs', 'run-1');
+    await mkdir(runDir, { recursive: true });
+    const lines = fullLedger().map((item) => JSON.stringify(item)).join('\n');
+    await writeFile(join(runDir, 'ledger.jsonl'), `${lines}\n`, 'utf8');
+    const out: string[] = [];
+    const err: string[] = [];
+    const io = {
+      stdout: (text: string) => out.push(text),
+      stderr: (text: string) => err.push(text),
+      isTTY: false,
+      env: {},
+      cwd: dir,
+    };
+    expect(await runReportCommand(['run-1', '--runs', join(dir, 'runs')], io)).toBe(0);
+    expect(err.join('')).toBe('');
+    expect(out.join('')).toContain('The morning report');
+    const md = await readFile(join(runDir, 'report.md'), 'utf8');
+    const html = await readFile(join(runDir, 'report.html'), 'utf8');
+    expect(md).toContain('## The numbers');
+    expect(html).toContain('<!doctype html>');
+    const ledger = await readFile(join(runDir, 'ledger.jsonl'), 'utf8');
+    expect(ledger).toContain('"kind":"report.words"');
+    const before = ledger.split('report.words').length - 1;
+    expect(await runReportCommand(['--runs', join(dir, 'runs')], io)).toBe(0);
+    const afterLedger = await readFile(join(runDir, 'ledger.jsonl'), 'utf8');
+    expect(afterLedger.split('report.words').length - 1).toBe(before);
+  });
+});

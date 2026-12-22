@@ -2,9 +2,9 @@ import { rm, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { openClash, readBlob } from '../src/repair/clash.js';
-import { commitOnBranch, tempSetup, type TestRepo } from './helpers/repo.js';
+import { commitOnBranch, mirrorSetup, type TestRepo } from './helpers/repo.js';
 
-const { repo } = tempSetup();
+const { repo } = mirrorSetup();
 
 function openPair(t: TestRepo, base: string, a: string, b: string) {
   return openClash(t.repo, {
@@ -64,7 +64,7 @@ describe('openClash', () => {
     await t.write('f.txt', 'base\n');
     const base = await t.commitAll('base');
     await t.checkout('main');
-    await t.repo.git(['checkout', '--quiet', '-b', 'a', base]);
+    await t.source.git(['checkout', '--quiet', '-b', 'a', base]);
     await rm(join(t.dir, 'f.txt'));
     await symlink('elsewhere', join(t.dir, 'f.txt'));
     const a = await t.commitAll('a');

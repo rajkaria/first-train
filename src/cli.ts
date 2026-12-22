@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { runScanCommand, USAGE, UsageError } from './commands/scan.js';
 import { runInitCommand } from './commands/init.js';
 import { runRepairCommand } from './commands/repair.js';
+import { runReportCommand } from './commands/report.js';
 
 export interface CliIo {
   stdout: (text: string) => void;
@@ -49,6 +50,9 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     }
     if (command === 'repair') {
       return await runRepairCommand(rest, io);
+    }
+    if (command === 'report') {
+      return await runReportCommand(rest, io);
     }
     throw new UsageError(`unknown command "${command}". Run first-train help.`);
   } catch (error) {

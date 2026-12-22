@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { commitMerge, testMerge } from '../src/git/merge.js';
 import type { Repo } from '../src/git/repo.js';
 import { couple, pairBranch, trainBranch, type Car } from '../src/train/couple.js';
-import { commitOnBranch, tempSetup } from './helpers/repo.js';
+import { commitOnBranch, mirrorSetup } from './helpers/repo.js';
 
-const { repo } = tempSetup();
+const { repo } = mirrorSetup();
 
 function car(id: number, title: string, sha: string): Car {
   return { id: String(id), numbers: [id], title, sha };
@@ -56,8 +56,8 @@ describe('couple', () => {
     const baseSha = await t.commitAll('base');
 
     await t.checkout('main');
-    await t.repo.git(['checkout', '--quiet', '-b', 'rename', baseSha]);
-    await t.repo.git(['mv', 'f.txt', 'bar.txt']);
+    await t.source.git(['checkout', '--quiet', '-b', 'rename', baseSha]);
+    await t.source.git(['mv', 'f.txt', 'bar.txt']);
     const renameSha = await t.commitAll('rename f');
 
     const two = [...lines];
@@ -109,11 +109,11 @@ describe('couple', () => {
     const b = await commitOnBranch(t, baseSha, 'b', { 'f.txt': 'from b\n' }, null, 'change from b');
 
     await t.checkout('main');
-    await t.repo.git(['checkout', '--quiet', '-b', 'repair', a]);
+    await t.source.git(['checkout', '--quiet', '-b', 'repair', a]);
     await t.write('f.txt', 'fixed\n');
-    await t.repo.git(['add', '-A']);
-    const { stdout: tree } = await t.repo.git(['write-tree']);
-    const { stdout: repaired } = await t.repo.git([
+    await t.source.git(['add', '-A']);
+    const { stdout: tree } = await t.source.git(['write-tree']);
+    const { stdout: repaired } = await t.source.git([
       'commit-tree',
       tree.trim(),
       '-p',
@@ -124,6 +124,8 @@ describe('couple', () => {
       'repair the clash',
     ]);
     const repairSha = repaired.trim();
+    await t.source.git(['update-ref', 'refs/heads/repair', repairSha]);
+    await t.sync();
 
     const cars: Car[] = [
       { id: '1704+1756', numbers: [1704, 1756], title: 'Fix clash', sha: repairSha },

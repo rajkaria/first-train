@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Side } from '../src/repair/clash.js';
 import { crossCommit, crossSentence, crossTest } from '../src/train/crosstest.js';
-import { commitOnBranch, tempSetup } from './helpers/repo.js';
+import { commitOnBranch, mirrorSetup } from './helpers/repo.js';
 
-const { repo } = tempSetup();
+const { repo } = mirrorSetup();
 
 function side(number: number, sha: string): Side {
   return { number, title: `Pull request ${number}`, sha };

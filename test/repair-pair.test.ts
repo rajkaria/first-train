@@ -13,7 +13,7 @@ import type { MendInput, MendResult } from '../src/repair/mender.js';
 import type { GateDeps } from '../src/sonar/gate.js';
 import type { CommitChecks } from '../src/train/checks.js';
 import { pairBranch } from '../src/train/couple.js';
-import { makeRepo, type TestRepo } from './helpers/repo.js';
+import { makeMirrorRepo, type TestRepo } from './helpers/repo.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 const ledgers: Array<() => void> = [];
@@ -55,7 +55,7 @@ interface ClashRepo {
 }
 
 async function contentClash(): Promise<ClashRepo> {
-  const t = await makeRepo();
+  const t = await makeMirrorRepo();
   cleanups.push(t.cleanup);
   await t.write('f.txt', 'header\n');
   await t.write('test/a.test.ts', 'test("base a", () => {});\n');
@@ -83,7 +83,7 @@ async function contentClash(): Promise<ClashRepo> {
 }
 
 async function changelogClash(): Promise<ClashRepo> {
-  const t = await makeRepo();
+  const t = await makeMirrorRepo();
   cleanups.push(t.cleanup);
   await t.write('CHANGELOG.md', '# Changelog\n- base\n');
   const baseSha = await t.commitAll('base');
@@ -107,7 +107,7 @@ async function changelogClash(): Promise<ClashRepo> {
 }
 
 async function cleanPair(): Promise<ClashRepo> {
-  const t = await makeRepo();
+  const t = await makeMirrorRepo();
   cleanups.push(t.cleanup);
   await t.write('f.txt', 'base\n');
   const baseSha = await t.commitAll('base');
@@ -131,7 +131,7 @@ async function cleanPair(): Promise<ClashRepo> {
 }
 
 async function oldBaseClash(): Promise<ClashRepo> {
-  const t = await makeRepo();
+  const t = await makeMirrorRepo();
   cleanups.push(t.cleanup);
   const filler = Array.from({ length: 12 }, (_, i) => `// filler ${i}`).join('\n');
   const oldTest = `test("base", () => {});\ntest("old", () => {});\n${filler}\n`;
@@ -139,7 +139,7 @@ async function oldBaseClash(): Promise<ClashRepo> {
   await t.write('test/x.test.ts', oldTest);
   const oldBase = await t.commitAll('old base');
   await t.checkout('main');
-  await t.repo.git(['checkout', '--quiet', '-b', 'a', oldBase]);
+  await t.source.git(['checkout', '--quiet', '-b', 'a', oldBase]);
   await t.write('f.txt', 'header\nA1\n');
   await t.write('test/x.test.ts', `${oldTest}test("a", () => {});\n`);
   const aSha = await t.commitAll('a');
@@ -147,7 +147,7 @@ async function oldBaseClash(): Promise<ClashRepo> {
   await t.checkout('main');
   await t.write('test/x.test.ts', `test("base", () => {});\n${filler}\n`);
   const baseSha = await t.commitAll('new base');
-  await t.repo.git(['checkout', '--quiet', '-b', 'b', baseSha]);
+  await t.source.git(['checkout', '--quiet', '-b', 'b', baseSha]);
   await t.write('f.txt', 'header\nB1\n');
   const bSha = await t.commitAll('b');
 

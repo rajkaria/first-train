@@ -13,9 +13,9 @@ import { board, lastReady, type BoardInput } from '../src/train/board.js';
 import type { Car } from '../src/train/couple.js';
 import type { CommitChecks } from '../src/train/checks.js';
 import { openMemory } from '../src/crew/memory.js';
-import { commitOnBranch, tempSetup, type TestRepo } from './helpers/repo.js';
+import { commitOnBranch, mirrorSetup, type TestRepo } from './helpers/repo.js';
 
-const { repo, tempDir, track } = tempSetup();
+const { repo, tempDir, track } = mirrorSetup();
 const REPO = 'acme/app';
 const TOKEN = 'tok_board_secret_123456';
 const ROOT = '/home/runner/work/app/app/';

@@ -1,0 +1,130 @@
+export interface ClashFact {
+  a: string;
+  b: string;
+  files: string[];
+  repaired: boolean;
+  seq: number;
+}
+
+export interface QueueFacts {
+  open: number;
+  read: number;
+  ready: number;
+  clashPairs: number;
+  clashingCars: number;
+  seq: number | null;
+}
+
+export interface TrainCarFact {
+  id: string;
+  numbers: number[];
+  title: string;
+}
+
+export interface CheckFact {
+  name: string;
+  state: string;
+  url: string;
+}
+
+export interface TrainFacts {
+  branch: string;
+  sha: string;
+  pull: number;
+  pullUrl: string;
+  cars: TrainCarFact[];
+  checks: CheckFact[];
+  gate: { state: string; passed: boolean; url: string; reason: string } | null;
+  seq: number | null;
+}
+
+export interface RepairFact {
+  id: string;
+  title: string;
+  outcome: string;
+  reason: string;
+  how: string;
+  howText: string;
+  files: string[];
+  attempts: number;
+  proofUrls: string[];
+  branch: string;
+  usd: number;
+  seq: number;
+}
+
+export interface RivalFact {
+  id: string;
+  a: string;
+  b: string;
+  aTitle: string;
+  bTitle: string;
+  sentence: string;
+  why: string;
+  seq: number;
+}
+
+export interface LeftOutFact {
+  id: string;
+  numbers: number[];
+  title: string;
+  reason: string;
+  seq: number;
+}
+
+export interface RefusedFact {
+  id: string;
+  rule: string;
+  file: string;
+  detail: string;
+  attempt: number;
+  seq: number;
+}
+
+export interface RoleSpend {
+  role: string;
+  usd: number;
+  tokensIn: number;
+  tokensOut: number;
+  calls: number;
+  seqs: number[];
+}
+
+export interface ErrorFact {
+  kind: string;
+  message: string;
+  stack: string;
+  seq: number;
+}
+
+export interface Facts {
+  run: string;
+  queueRepo: string;
+  repo: string;
+  started: { at: string; seq: number } | null;
+  ended: { at: string; kind: string; seq: number } | null;
+  running: boolean;
+  hoursRunning: number;
+  restarts: number;
+  restartsSeq: number | null;
+  longestSilence: { seconds: number; fromSeq: number; toSeq: number } | null;
+  rounds: { total: number; nothingNew: number; seqs: number[] };
+  queue: QueueFacts;
+  clashes: ClashFact[];
+  train: TrainFacts | null;
+  repairs: RepairFact[];
+  rivals: RivalFact[];
+  leftOut: LeftOutFact[];
+  refused: RefusedFact[];
+  checksRun: number;
+  checksSeq: number | null;
+  checkJobs: number;
+  pullsOpened: number;
+  pullsOpenedSeqs: number[];
+  pullsClosed: number;
+  pullsClosedSeqs: number[];
+  spend: { total: number; byRole: RoleSpend[] };
+  errors: ErrorFact[];
+  words: { headline: string; text: string; from: string } | null;
+  empty: boolean;
+}

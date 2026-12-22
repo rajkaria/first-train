@@ -3,9 +3,9 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { readBlob } from '../src/repair/clash.js';
 import { exportTree, readBack, writeTree } from '../src/repair/export.js';
-import { tempSetup } from './helpers/repo.js';
+import { mirrorSetup } from './helpers/repo.js';
 
-const { repo, tempDir } = tempSetup();
+const { repo, tempDir } = mirrorSetup();
 
 describe('exportTree', () => {
   it('turns an outside symlink into a plain file and removes CLAUDE.md', async () => {
