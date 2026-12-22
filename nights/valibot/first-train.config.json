@@ -4,6 +4,7 @@
   "base": "main",
   "syncBase": true,
   "maxCars": 40,
+  "budgetUsd": { "night": 4, "repair": 0.5 },
   "node": "24",
   "setup": [
     "corepack enable",
