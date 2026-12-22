@@ -1,0 +1,497 @@
+{
+ "paging": {
+  "pageIndex": 1,
+  "pageSize": 500,
+  "total": 97
+ },
+ "baseComponent": {
+  "id": "AaKeHBjDjC73ujlQBKY9",
+  "key": "rajkaria_valibot",
+  "name": "valibot",
+  "qualifier": "TRK",
+  "measures": [],
+  "pullRequest": "10"
+ },
+ "components": [
+  {
+   "id": "AaKeHOvCkNOYXp-IGxpA",
+   "key": "rajkaria_valibot:library/src/actions/rfcDateTime/rfcDateTime.test.ts",
+   "name": "rfcDateTime.test.ts",
+   "qualifier": "FIL",
+   "path": "library/src/actions/rfcDateTime/rfcDateTime.test.ts",
+   "language": "ts",
+   "measures": [
+    {
+     "metric": "new_duplicated_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "221",
+       "bestValue": false
+      }
+     ]
+    },
+    {
+     "metric": "new_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "279"
+      }
+     ]
+    }
+   ],
+   "pullRequest": "10"
+  },
+  {
+   "id": "AaKeHOvIkNOYXp-IGyLf",
+   "key": "rajkaria_valibot:website/src/routes/api/(types)/RfcDateTimeAction/properties.ts",
+   "name": "properties.ts",
+   "qualifier": "FIL",
+   "path": "website/src/routes/api/(types)/RfcDateTimeAction/properties.ts",
+   "language": "ts",
+   "measures": [
+    {
+     "metric": "new_duplicated_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "91",
+       "bestValue": false
+      }
+     ]
+    },
+    {
+     "metric": "new_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "94"
+      }
+     ]
+    }
+   ],
+   "pullRequest": "10"
+  },
+  {
+   "id": "AaKeHOvEkNOYXp-IGx07",
+   "key": "rajkaria_valibot:library/src/schemas/variant/variant.test.ts",
+   "name": "variant.test.ts",
+   "qualifier": "FIL",
+   "path": "library/src/schemas/variant/variant.test.ts",
+   "language": "ts",
+   "measures": [
+    {
+     "metric": "new_duplicated_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "77",
+       "bestValue": false
+      }
+     ]
+    },
+    {
+     "metric": "new_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "179"
+      }
+     ]
+    }
+   ],
+   "pullRequest": "10"
+  },
+  {
+   "id": "AaKeHOvEkNOYXp-IGx05",
+   "key": "rajkaria_valibot:library/src/schemas/variant/variantAsync.test.ts",
+   "name": "variantAsync.test.ts",
+   "qualifier": "FIL",
+   "path": "library/src/schemas/variant/variantAsync.test.ts",
+   "language": "ts",
+   "measures": [
+    {
+     "metric": "new_duplicated_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "77",
+       "bestValue": false
+      }
+     ]
+    },
+    {
+     "metric": "new_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "206"
+      }
+     ]
+    }
+   ],
+   "pullRequest": "10"
+  },
+  {
+   "id": "AaKeHOvHkNOYXp-IGyF5",
+   "key": "rajkaria_valibot:website/src/routes/api/(types)/RfcDateTimeIssue/properties.ts",
+   "name": "properties.ts",
+   "qualifier": "FIL",
+   "path": "website/src/routes/api/(types)/RfcDateTimeIssue/properties.ts",
+   "language": "ts",
+   "measures": [
+    {
+     "metric": "new_duplicated_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "57",
+       "bestValue": false
+      }
+     ]
+    },
+    {
+     "metric": "new_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "60"
+      }
+     ]
+    }
+   ],
+   "pullRequest": "10"
+  },
+  {
+   "id": "AaKeHOvKkNOYXp-IGycA",
+   "key": "rajkaria_valibot:website/src/routes/api/(actions)/rfcDateTime/properties.ts",
+   "name": "properties.ts",
+   "qualifier": "FIL",
+   "path": "website/src/routes/api/(actions)/rfcDateTime/properties.ts",
+   "language": "ts",
+   "measures": [
+    {
+     "metric": "new_duplicated_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "56",
+       "bestValue": false
+      }
+     ]
+    },
+    {
+     "metric": "new_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "59"
+      }
+     ]
+    }
+   ],
+   "pullRequest": "10"
+  },
+  {
+   "id": "AaKeHOvKkNOYXp-IGyfa",
+   "key": "rajkaria_valibot:packages/to-json-schema/src/converters/convertSchema/convertSchema.test.ts",
+   "name": "convertSchema.test.ts",
+   "qualifier": "FIL",
+   "path": "packages/to-json-schema/src/converters/convertSchema/convertSchema.test.ts",
+   "language": "ts",
+   "measures": [
+    {
+     "metric": "new_duplicated_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "50",
+       "bestValue": false
+      }
+     ]
+    },
+    {
+     "metric": "new_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "857"
+      }
+     ]
+    }
+   ],
+   "pullRequest": "10"
+  },
+  {
+   "id": "AaKeHOvEkNOYXp-IGxwg",
+   "key": "rajkaria_valibot:library/src/actions/minGraphemes/minGraphemes.test.ts",
+   "name": "minGraphemes.test.ts",
+   "qualifier": "FIL",
+   "path": "library/src/actions/minGraphemes/minGraphemes.test.ts",
+   "language": "ts",
+   "measures": [
+    {
+     "metric": "new_duplicated_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "2",
+       "bestValue": false
+      }
+     ]
+    },
+    {
+     "metric": "new_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "20"
+      }
+     ]
+    }
+   ],
+   "pullRequest": "10"
+  },
+  {
+   "id": "AaKeHOvCkNOYXp-IGxmv",
+   "key": "rajkaria_valibot:library/src/actions/notWords/notWords.test.ts",
+   "name": "notWords.test.ts",
+   "qualifier": "FIL",
+   "path": "library/src/actions/notWords/notWords.test.ts",
+   "language": "ts",
+   "measures": [
+    {
+     "metric": "new_duplicated_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "2",
+       "bestValue": false
+      }
+     ]
+    },
+    {
+     "metric": "new_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "4"
+      }
+     ]
+    }
+   ],
+   "pullRequest": "10"
+  },
+  {
+   "id": "AaKeHOvEkNOYXp-IGxzp",
+   "key": "rajkaria_valibot:library/src/schemas/picklist/picklist.test.ts",
+   "name": "picklist.test.ts",
+   "qualifier": "FIL",
+   "path": "library/src/schemas/picklist/picklist.test.ts",
+   "language": "ts",
+   "measures": [
+    {
+     "metric": "new_duplicated_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "2",
+       "bestValue": false
+      }
+     ]
+    },
+    {
+     "metric": "new_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "11"
+      }
+     ]
+    }
+   ],
+   "pullRequest": "10"
+  },
+  {
+   "id": "AaKeHOvKkNOYXp-IGygA",
+   "key": "rajkaria_valibot:packages/i18n/src/nb.ts",
+   "name": "nb.ts",
+   "qualifier": "FIL",
+   "path": "packages/i18n/src/nb.ts",
+   "language": "ts",
+   "measures": [
+    {
+     "metric": "new_duplicated_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "1",
+       "bestValue": false
+      }
+     ]
+    },
+    {
+     "metric": "new_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "1"
+      }
+     ]
+    }
+   ],
+   "pullRequest": "10"
+  },
+  {
+   "id": "AaKeHOvKkNOYXp-IGygM",
+   "key": "rajkaria_valibot:packages/i18n/src/nn.ts",
+   "name": "nn.ts",
+   "qualifier": "FIL",
+   "path": "packages/i18n/src/nn.ts",
+   "language": "ts",
+   "measures": [
+    {
+     "metric": "new_duplicated_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "1",
+       "bestValue": false
+      }
+     ]
+    },
+    {
+     "metric": "new_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "1"
+      }
+     ]
+    }
+   ],
+   "pullRequest": "10"
+  },
+  {
+   "id": "AaKeHOvEkNOYXp-IGxw8",
+   "key": "rajkaria_valibot:library/src/utils/_buildDiscriminatorMap/_buildDiscriminatorMap.test.ts",
+   "name": "_buildDiscriminatorMap.test.ts",
+   "qualifier": "FIL",
+   "path": "library/src/utils/_buildDiscriminatorMap/_buildDiscriminatorMap.test.ts",
+   "language": "ts",
+   "measures": [
+    {
+     "metric": "new_duplicated_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "0",
+       "bestValue": true
+      }
+     ]
+    },
+    {
+     "metric": "new_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "149"
+      }
+     ]
+    }
+   ],
+   "pullRequest": "10"
+  },
+  {
+   "id": "AaKeHOvEkNOYXp-IGxw9",
+   "key": "rajkaria_valibot:library/src/utils/_buildDiscriminatorMap/_buildDiscriminatorMap.ts",
+   "name": "_buildDiscriminatorMap.ts",
+   "qualifier": "FIL",
+   "path": "library/src/utils/_buildDiscriminatorMap/_buildDiscriminatorMap.ts",
+   "language": "ts",
+   "measures": [
+    {
+     "metric": "new_duplicated_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "0",
+       "bestValue": true
+      }
+     ]
+    },
+    {
+     "metric": "new_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "63"
+      }
+     ]
+    }
+   ],
+   "pullRequest": "10"
+  },
+  {
+   "id": "AaKeHOvEkNOYXp-IGxx2",
+   "key": "rajkaria_valibot:library/src/utils/_getGraphemeCount/_getGraphemeCount.test.ts",
+   "name": "_getGraphemeCount.test.ts",
+   "qualifier": "FIL",
+   "path": "library/src/utils/_getGraphemeCount/_getGraphemeCount.test.ts",
+   "language": "ts",
+   "measures": [
+    {
+     "metric": "new_duplicated_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "0",
+       "bestValue": true
+      }
+     ]
+    },
+    {
+     "metric": "new_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "1"
+      }
+     ]
+    }
+   ],
+   "pullRequest": "10"
+  },
+  {
+   "id": "AaKeHOvEkNOYXp-IGxx3",
+   "key": "rajkaria_valibot:library/src/utils/_getGraphemeCount/_getGraphemeCount.ts",
+   "name": "_getGraphemeCount.ts",
+   "qualifier": "FIL",
+   "path": "library/src/utils/_getGraphemeCount/_getGraphemeCount.ts",
+   "language": "ts",
+   "measures": [
+    {
+     "metric": "new_duplicated_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "0",
+       "bestValue": true
+      }
+     ]
+    },
+    {
+     "metric": "new_lines",
+     "periods": [
+      {
+       "index": 1,
+       "value": "5"
+      }
+     ]
+    }
+   ],
+   "pullRequest": "10"
+  }
+ ]
+}
