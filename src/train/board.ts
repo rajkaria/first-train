@@ -259,10 +259,10 @@ async function trainRefs(
   cars: readonly Car[],
 ): Promise<{ sha: string; branch: string }> {
   if (state.input.again !== true) {
-    return { sha: coupledSha, branch: trainBranch(state.baseSha, cars) };
+    return { sha: coupledSha, branch: trainBranch(state.baseSha, cars, state.ctx.ledger.run) };
   }
   const sha = await emptyOnTop(state.ctx, coupledSha, 'First Train: train again 2');
-  return { sha, branch: againBranchName(state.baseSha, cars, 2) };
+  return { sha, branch: againBranchName(state.baseSha, cars, 2, state.ctx.ledger.run) };
 }
 
 function redFailures(runs: readonly Evidence[]): string[] {
@@ -295,7 +295,7 @@ async function reproveFlaky(
   }
   const again = state.input.again === true ? 5 : 3;
   const sha = await emptyOnTop(state.ctx, proof.sha, `First Train: prove again ${again}`);
-  const branch = againBranchName(state.baseSha, cars, again);
+  const branch = againBranchName(state.baseSha, cars, again, state.ctx.ledger.run);
   const built = {
     try: state.tries,
     branch,
@@ -454,7 +454,7 @@ async function handleGate(state: State, cars: Car[], proof: Proof): Promise<Acti
 }
 
 async function step(state: State, cars: Car[]): Promise<Action> {
-  const coupled = await couple(state.ctx.git, { baseSha: state.baseSha, cars });
+  const coupled = await couple(state.ctx.git, { baseSha: state.baseSha, cars, run: state.ctx.ledger.run });
   bumpAll(state, coupled.bumped);
   joinAll(state, coupled.joined);
   const boarded = coupled.boarded;

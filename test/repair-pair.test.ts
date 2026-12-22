@@ -534,7 +534,7 @@ describe('repairPair', () => {
     });
     expect(result.outcome).toBe('repaired');
     const tree = (await clash.t.repo.git(['rev-parse', `${result.proof!.sha}^{tree}`])).stdout.trim();
-    expect(result.proof?.branch).toBe(pairBranch(clash.baseSha, [clash.a.sha, clash.b.sha, tree]));
+    expect(result.proof?.branch).toBe(pairBranch(clash.baseSha, [clash.a.sha, clash.b.sha, tree], ctx.ledger.run));
   });
 
   it('works in a temporary folder outside the run folder and removes it', async () => {

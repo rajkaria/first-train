@@ -105,6 +105,7 @@ export async function lookStep(
     baseSha,
     cars: fetched.map((pull) => ({ number: pull.number, sha: pull.headSha })),
     concurrency: 4,
+    runId: ctx.ledger.run,
   });
   const withBase = new Set(map.clashesWithBase.map((item) => item.number));
   const candidates = fetched.filter((pull) => !withBase.has(pull.number));

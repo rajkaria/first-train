@@ -299,8 +299,8 @@ async function acceptAndProve(
 ): Promise<Accepted> {
   const date = await committerDate(ctx, clash.baseSha);
   const files = await changedFiles(ctx, clash, tree);
-  const sha = await commitMerge(ctx.git, tree, [clash.mergedA, clash.b.sha], commitMessage(clash, how, files), date);
-  const branch = pairBranch(clash.baseSha, [clash.a.sha, clash.b.sha, tree]);
+  const sha = await commitMerge(ctx.git, tree, [clash.mergedA, clash.b.sha], commitMessage(clash, how, files), date, ctx.ledger.run);
+  const branch = pairBranch(clash.baseSha, [clash.a.sha, clash.b.sha, tree], ctx.ledger.run);
   const summary = how === 'lists' ? 'Code kept both lists.' : 'Tirion wrote this repair.';
 
   let proof: Proof;
@@ -512,7 +512,7 @@ async function runTirionAttempts(
 
 async function run(ctx: Context, input: RunInput, commits: string): Promise<PairResult> {
   const id = `${input.a.number}+${input.b.number}`;
-  const clash = await openClash(ctx.git, { baseSha: input.baseSha, a: input.a, b: input.b });
+  const clash = await openClash(ctx.git, { baseSha: input.baseSha, a: input.a, b: input.b, runId: ctx.ledger.run });
   const files = clash.clashing.map((file) => file.path);
   const blocked = protectedClash(id, clash, files, [], 0);
   if (blocked !== null) return blocked;

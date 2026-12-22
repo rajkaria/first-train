@@ -4,6 +4,15 @@ export function shortHash(...parts: string[]): string {
   return createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 12);
 }
 
+export function cleanRunId(run: string): string {
+  return run.replace(/[^A-Za-z0-9._-]/g, '');
+}
+
+export function withRunLine(message: string, run: string): string {
+  const body = message.replace(/\s+$/, '');
+  return `${body}\n\nFirst-Train-Run: ${cleanRunId(run)}`;
+}
+
 export function byText(a: string, b: string): number {
   if (a < b) return -1;
   if (a > b) return 1;

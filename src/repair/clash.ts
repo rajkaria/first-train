@@ -103,8 +103,9 @@ async function changedFiles(repo: Repo, baseSha: string, sha: string): Promise<s
 
 export async function openClash(
   repo: Repo,
-  input: { baseSha: string; a: Side; b: Side },
+  input: { baseSha: string; a: Side; b: Side; run?: string; runId?: string },
 ): Promise<ClashCase> {
+  const runId = input.run ?? input.runId;
   const baseSha = await resolveSha(repo, input.baseSha);
   const aSha = await resolveSha(repo, input.a.sha);
   const bSha = await resolveSha(repo, input.b.sha);
@@ -121,6 +122,7 @@ export async function openClash(
     [baseSha, aSha],
     `First Train merge of pull request ${input.a.number}`,
     FIXED_DATE,
+    runId,
   );
 
   const mergedIntoBaseB = await testMerge(repo, baseSha, bSha);

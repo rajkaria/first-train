@@ -60,6 +60,7 @@ export function readFacts(entries: readonly Entry[], options: { queue: string; r
     corrections: readCorrections(entries),
     refused: readRefused(entries),
     checksRun: pulled.checksRun,
+    checksEarlier: pulled.checksEarlier,
     checksSeq: pulled.checksSeq,
     checkJobs: pulled.checkJobs,
     pullsOpened: pulled.opened,

@@ -1,4 +1,4 @@
-import { byText } from '../util/text.js';
+import { byText, withRunLine } from '../util/text.js';
 import { resolveSha, type Repo } from './repo.js';
 
 export interface MergeResult {
@@ -85,7 +85,9 @@ export async function commitMerge(
   parents: readonly string[],
   message: string,
   date?: string,
+  runId?: string,
 ): Promise<string> {
+  const fullMessage = runId === undefined ? message : withRunLine(message, runId);
   const args = ['commit-tree', tree];
   for (const parent of parents) {
     args.push('-p', parent);
@@ -102,6 +104,6 @@ export async function commitMerge(
     env.GIT_COMMITTER_DATE = date;
   }
 
-  const result = await repo.git(args, { env, input: message });
+  const result = await repo.git(args, { env, input: fullMessage });
   return result.stdout.trim();
 }

@@ -247,6 +247,7 @@ export function numberRows(facts: Facts): NumberRow[] {
   rows.push({ label: 'Rounds', value: `${facts.rounds.total} (${facts.rounds.nothingNew} with nothing new)` });
   rows.push({ label: 'Restarts', value: `${facts.restarts}` });
   rows.push({ label: 'Checks run', value: `${facts.checksRun}` });
+  rows.push({ label: 'Earlier results used again', value: `${facts.checksEarlier}` });
   rows.push({ label: 'Pull requests', value: `${facts.pullsOpened} opened, ${facts.pullsClosed} closed` });
   rows.push({ label: 'Questions to models', value: `${facts.questionsToModels}` });
   rows.push({ label: 'Cost by role', value: costText(facts) });

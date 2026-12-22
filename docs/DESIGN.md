@@ -123,11 +123,13 @@ If `act` throws, write `failed` and throw again. A later call may try again and 
 
 ## Names come from content
 
-- Train branch: `first-train/<first 12 of sha256(base sha + car shas in order)>`
-- Pair branch: `first-train/pair-<12>`
-- A second or third run of the same commit: `first-train/again-<n>-<12>`
+- Train branch: `first-train/<first 12 of sha256(base sha + car shas in order + run id)>`
+- Pair branch: `first-train/pair-<12>` of base, car shas and the run id
+- A second or third run of the same commit: `first-train/again-<n>-<12>` of base, car shas and the run id
+- Every commit First Train makes ends with `First-Train-Run: <run id>`, with the run id cleaned to letters, digits, dot, dash and underscore.
+- The base branch `first-train/base-<12>` has no run id, because it points at a commit of the project itself and an earlier check result may be used again.
 
-So a restart finds what it already made.
+So a restart finds what it already made, and another run does not.
 
 ## Checks
 
@@ -135,7 +137,7 @@ So a restart finds what it already made.
 
 Each check in the config is one job, named after the check. A job may upload a test report. The report is written by code from the pull request, so it is read as untrusted data: size limit, parsed as JSON, never run.
 
-`readChecks(sha)` returns for each check: `passed`, `failed` (with the names of failing tests when the report gives them) or `unfinished`. A check with no job is `unfinished`.
+`readChecks(sha)` returns for each check: `passed`, `failed` (with the names of failing tests when the report gives them) or `unfinished`. A check with no job is `unfinished`. `checks.done` records the GitHub run start time as `startedAt`. The report counts as "Checks run" only runs that began after the first `night.start` (or the first entry of a ride), and counts earlier results used again apart. Old lines without `startedAt` count as now.
 
 **New failures only.** The same checks run on the plain base. A commit is `ok` when every check finished and nothing fails that did not already fail on the base. Without test names the whole check counts as one test.
 

@@ -64,8 +64,22 @@ export function readSpend(entries: readonly Entry[]): { total: number; byRole: R
   return { total: roundUsd(summary.total), byRole };
 }
 
+function runStartMs(entries: readonly Entry[]): number | null {
+  const start = entries.find((entry) => entry.kind === 'night.start' || entry.kind === 'ride.start');
+  const at = start?.at ?? entries[0]?.at ?? '';
+  const ms = Date.parse(at);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function checksStartedAt(entry: Entry): string {
+  if (typeof entry.startedAt === 'string' && entry.startedAt !== '') return entry.startedAt;
+  const checks = obj(entry.checks);
+  return typeof checks?.startedAt === 'string' ? checks.startedAt : '';
+}
+
 export function readPulls(entries: readonly Entry[]): {
   checksRun: number;
+  checksEarlier: number;
   checksSeq: number | null;
   checkJobs: number;
   opened: number;
@@ -79,6 +93,8 @@ export function readPulls(entries: readonly Entry[]): {
   const openedSeqs: number[] = [];
   const closedSeqs: number[] = [];
   let checksRun = 0;
+  let checksEarlier = 0;
+  const startMs = runStartMs(entries);
   for (const entry of entries) {
     if (entry.kind === 'checks.done') {
       const key = entryKey(entry);
@@ -86,10 +102,21 @@ export function readPulls(entries: readonly Entry[]): {
         if (checksSeq === null || entry.seq > checksSeq) checksSeq = entry.seq;
       } else {
         seenChecks.add(key);
-        checksRun += 1;
         checksSeq = entry.seq;
-        const results = arr(obj(entry.checks)?.results ?? entry.results);
-        checkJobs += results.length;
+        const startedAt = checksStartedAt(entry);
+        const startedMs = Date.parse(startedAt);
+        const earlier =
+          startedAt !== '' &&
+          Number.isFinite(startedMs) &&
+          startMs !== null &&
+          startedMs < startMs;
+        if (earlier) {
+          checksEarlier += 1;
+        } else {
+          checksRun += 1;
+          const results = arr(obj(entry.checks)?.results ?? entry.results);
+          checkJobs += results.length;
+        }
       }
     }
     if (entry.kind !== 'effect.done') continue;
@@ -100,6 +127,7 @@ export function readPulls(entries: readonly Entry[]): {
   }
   return {
     checksRun,
+    checksEarlier,
     checksSeq,
     checkJobs,
     opened: openedSeqs.length,

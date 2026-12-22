@@ -11,23 +11,25 @@ import { shortHash } from '../util/text.js';
 export const AGAIN_DATE = '2000-01-01T00:00:00Z';
 const CHECKS_SLACK_MINUTES = 15;
 
-export function tryHash(baseSha: string, cars: readonly Car[]): string {
-  return shortHash(baseSha, ...cars.map((car) => car.sha));
+export function tryHash(baseSha: string, cars: readonly Car[], runId?: string): string {
+  const parts = [baseSha, ...cars.map((car) => car.sha)];
+  if (runId !== undefined && runId !== '') parts.push(runId);
+  return shortHash(...parts);
 }
 
-export function tryBranchName(baseSha: string, cars: readonly Car[], again?: number): string {
-  const hash = tryHash(baseSha, cars);
+export function tryBranchName(baseSha: string, cars: readonly Car[], again?: number, runId?: string): string {
+  const hash = tryHash(baseSha, cars, runId);
   return again === undefined ? `first-train/try-${hash}` : `first-train/again-${again}-${hash}`;
 }
 
-export function againBranchName(baseSha: string, cars: readonly Car[], again: number): string {
-  return `first-train/again-${again}-${tryHash(baseSha, cars)}`;
+export function againBranchName(baseSha: string, cars: readonly Car[], again: number, runId?: string): string {
+  return `first-train/again-${again}-${tryHash(baseSha, cars, runId)}`;
 }
 
 export async function emptyOnTop(ctx: Context, sha: string, message: string): Promise<string> {
   const { stdout } = await ctx.git.git(['rev-parse', `${sha}^{tree}`]);
   const tree = stdout.trim();
-  return commitMerge(ctx.git, tree, [sha], message, AGAIN_DATE);
+  return commitMerge(ctx.git, tree, [sha], message, AGAIN_DATE, ctx.ledger.run);
 }
 
 function publishDeps(ctx: Context): PublishDeps {
@@ -78,7 +80,8 @@ export function makeProbe(
 ): Probe {
   const offset = input.againOffset ?? 0;
   return async (cars, again) => {
-    const coupled = await couple(ctx.git, { baseSha: input.baseSha, cars });
+    const runId = ctx.ledger.run;
+    const coupled = await couple(ctx.git, { baseSha: input.baseSha, cars, run: runId });
     if (coupled.bumped.length > 0) {
       return { light: 'unknown', url: '', newFailures: [] };
     }
@@ -90,7 +93,7 @@ export function makeProbe(
     const cached = finishedFromLedger(ctx, sha);
     if (cached !== null) return resultFromChecks(input.baseChecks, cached);
 
-    const branch = tryBranchName(input.baseSha, cars, number);
+    const branch = tryBranchName(input.baseSha, cars, number, runId);
     await publishBranch(publishDeps(ctx), { branch, sha });
     const checks = await waitForChecks(checkDeps(ctx), sha, {
       timeoutMs: (ctx.config.checkMinutes + CHECKS_SLACK_MINUTES) * 60_000,
@@ -99,6 +102,7 @@ export function makeProbe(
       sha,
       role: 'probe',
       branch,
+      startedAt: checks.startedAt ?? null,
       finished: checks.finished,
       runUrl: checks.runUrl,
       checks,

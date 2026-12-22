@@ -11,6 +11,8 @@ export interface MapInput {
   cars: readonly { number: number; sha: string }[];
   concurrency?: number;
   onProgress?: (done: number, total: number) => void;
+  run?: string;
+  runId?: string;
 }
 
 export interface ClashMap {
@@ -35,6 +37,7 @@ async function isSoftClash(repo: Repo, tree: string, files: readonly string[]): 
 
 export async function mapClashes(input: MapInput): Promise<ClashMap> {
   const { repo, baseSha } = input;
+  const runId = input.run ?? input.runId;
   const cars = [...input.cars].sort((a, b) => a.number - b.number);
   const merged = new Map<number, string>();
   const clashesWithBase: { number: number; files: string[] }[] = [];
@@ -51,6 +54,7 @@ export async function mapClashes(input: MapInput): Promise<ClashMap> {
       [baseSha, car.sha],
       `First Train test merge of pull request ${car.number}`,
       FIXED_DATE,
+      runId,
     );
     merged.set(car.number, commit);
   }

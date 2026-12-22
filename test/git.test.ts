@@ -234,6 +234,24 @@ describe('commitMerge', () => {
     expect(authorDate).toBe(committerDate);
   });
 
+  it('adds a cleaned run id as the last line of the message', async () => {
+    const t = await repo();
+    await t.write('f.txt', 'x\n');
+    const base = await t.commitAll('base');
+    const tree = (await t.repo.git(['rev-parse', 'HEAD^{tree}'])).stdout.trim();
+
+    const sha = await commitMerge(
+      t.repo,
+      tree,
+      [base],
+      'merge message',
+      '2024-01-02T03:04:05Z',
+      'run / bad!',
+    );
+    const message = (await t.repo.git(['log', '-1', '--format=%B', sha])).stdout.trimEnd();
+    expect(message.split('\n').at(-1)).toBe('First-Train-Run: runbad');
+  });
+
   it('uses a different date to make a different sha', async () => {
     const t = await repo();
     await t.write('f.txt', 'x\n');

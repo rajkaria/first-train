@@ -101,6 +101,30 @@ describe('couple', () => {
     expect(boards).toHaveLength(2);
   });
 
+  it('gives different commits and branches for another run id and the same tree', async () => {
+    const t = await repo();
+    await t.write('base.txt', 'base\n');
+    const baseSha = await t.commitAll('base');
+    const sha1 = await commitOnBranch(t, baseSha, 'one', { 'one.txt': 'one\n' }, null, 'add one');
+    const sha2 = await commitOnBranch(t, baseSha, 'two', { 'two.txt': 'two\n' }, null, 'add two');
+    const cars = [car(1704, 'Add one', sha1), car(1756, 'Add two', sha2)];
+
+    const first = await couple(t.repo, { baseSha, cars, run: 'run-a' });
+    const again = await couple(t.repo, { baseSha, cars, run: 'run-a' });
+    const other = await couple(t.repo, { baseSha, cars, run: 'run-b' });
+
+    expect(again.sha).toBe(first.sha);
+    expect(other.sha).not.toBe(first.sha);
+    expect(trainBranch(baseSha, cars, 'run-a')).toBe(trainBranch(baseSha, cars, 'run-a'));
+    expect(trainBranch(baseSha, cars, 'run-a')).not.toBe(trainBranch(baseSha, cars, 'run-b'));
+    expect(pairBranch(baseSha, [sha1, sha2], 'run-a')).not.toBe(pairBranch(baseSha, [sha1, sha2], 'run-b'));
+    const tree = async (sha: string): Promise<string> =>
+      (await t.repo.git(['rev-parse', `${sha}^{tree}`])).stdout.trim();
+    expect(await tree(other.sha)).toBe(await tree(first.sha));
+    const message = (await t.repo.git(['log', '-1', '--format=%B', first.sha])).stdout.trimEnd();
+    expect(message.split('\n').at(-1)).toBe('First-Train-Run: run-a');
+  });
+
   it('boards a repaired pair as one car', async () => {
     const t = await repo();
     await t.write('f.txt', 'base\n');

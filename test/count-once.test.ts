@@ -7,6 +7,7 @@ import { openLedger } from '../src/ledger/ledger.js';
 import { checksDoneKey, gateDoneKey, trainBuiltKey, writeKeyed } from '../src/ledger/keys.js';
 import { spendEntries } from '../src/crew/budget.js';
 import { readFacts } from '../src/report/facts.js';
+import { renderMarkdown } from '../src/report/markdown.js';
 import { scanText } from '../src/report/scan-text.js';
 import type { ScanResult } from '../src/types.js';
 
@@ -97,6 +98,33 @@ describe('count once', () => {
     expect(facts.refused).toHaveLength(1);
     expect(facts.checksRun).toBe(1);
     expect(facts.checkJobs).toBe(1);
+  });
+
+  it('counts earlier check results apart from checks run in this run', () => {
+    const checks = (sha: string, startedAt?: string) => ({
+      sha,
+      role: 'probe',
+      finished: true,
+      ...(startedAt === undefined ? {} : { startedAt }),
+      checks: {
+        sha,
+        finished: true,
+        startedAt: startedAt ?? null,
+        results: [{ name: 'test', state: 'passed', failures: null, url: 'j' }],
+      },
+    });
+    const entries: Entry[] = [
+      entry(1, 'night.start', { config: {} }),
+      entry(2, 'checks.done', checks('old', '2024-01-01T21:00:00.000Z')),
+      entry(3, 'checks.done', checks('new', '2024-01-01T22:01:00.000Z')),
+      entry(4, 'checks.done', checks('legacy')),
+    ];
+    const facts = readFacts(entries, { queue: 'owner/repo', repo: 'owner/repo' });
+    expect(facts.checksRun).toBe(2);
+    expect(facts.checksEarlier).toBe(1);
+    const md = renderMarkdown(facts, { headline: 'Report', text: 'Text.' });
+    expect(md).toContain('Checks run:** 2');
+    expect(md).toContain('Earlier results used again:** 1');
   });
 
   it('prints one clash in the singular', () => {

@@ -199,6 +199,7 @@ export interface Facts {
   corrections: CorrectionFact[];
   refused: RefusedFact[];
   checksRun: number;
+  checksEarlier: number;
   checksSeq: number | null;
   checkJobs: number;
   pullsOpened: number;

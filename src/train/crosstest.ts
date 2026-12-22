@@ -14,6 +14,8 @@ interface CrossInput {
   baseSha: string;
   code: Side;
   tests: Side;
+  run?: string;
+  runId?: string;
 }
 
 interface TreeEntry {
@@ -89,6 +91,7 @@ export async function crossCommit(
   const baseSha = await resolveSha(repo, input.baseSha);
   const codeSha = await resolveSha(repo, input.code.sha);
   const testsSha = await resolveSha(repo, input.tests.sha);
+  const runId = input.run ?? input.runId;
 
   const testChanged = (await changedFiles(repo, baseSha, testsSha))
     .filter(isTestFile)
@@ -108,6 +111,7 @@ export async function crossCommit(
     [baseSha, codeSha],
     `First Train merge of pull request ${input.code.number}`,
     date,
+    runId,
   );
 
   const files: { path: string; entry: TreeEntry }[] = [];
@@ -128,6 +132,7 @@ export async function crossCommit(
     [mergedCode],
     `First Train cross test of pull request ${input.tests.number} on pull request ${input.code.number}`,
     date,
+    runId,
   );
   return { sha, testFiles: files.map((file) => file.path), skipped };
 }
@@ -137,6 +142,7 @@ export async function crossTest(input: {
   baseSha: string;
   a: Side;
   b: Side;
+  runId?: string;
   run: (
     sha: string,
     name: string,
@@ -152,6 +158,7 @@ export async function crossTest(input: {
       baseSha: input.baseSha,
       code,
       tests,
+      ...(input.runId === undefined ? {} : { runId: input.runId }),
     });
     if (commit === null) {
       results.push({
@@ -164,7 +171,10 @@ export async function crossTest(input: {
       });
       continue;
     }
-    const name = `first-train/cross-${shortHash(commit.sha)}`;
+    const name =
+      input.runId === undefined || input.runId === ''
+        ? `first-train/cross-${shortHash(commit.sha)}`
+        : `first-train/cross-${shortHash(commit.sha, input.runId)}`;
     const outcome = await input.run(commit.sha, name);
     results.push({
       code: code.number,

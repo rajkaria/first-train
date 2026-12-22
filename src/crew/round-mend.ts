@@ -110,6 +110,7 @@ async function crossRun(
       sha,
       role: 'cross',
       branch: name,
+      startedAt: checks.startedAt ?? null,
       finished: checks.finished,
       runUrl: checks.runUrl,
       checks,
@@ -142,6 +143,7 @@ async function detectiveNoRepair(
         baseSha: state.baseSha,
         a: { number: pair.a, title: pair.aTitle, sha: pair.aSha },
         b: { number: pair.b, title: pair.bTitle, sha: pair.bSha },
+        runId: ctx.ledger.run,
         run: await crossRun(ctx, state.baseChecks),
       });
       cross = crossSentence(results);

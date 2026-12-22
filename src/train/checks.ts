@@ -16,6 +16,7 @@ export interface CommitChecks {
   finished: boolean;
   results: CheckResult[];
   runUrl: string | null;
+  startedAt?: string | null;
 }
 
 export interface CheckDeps {
@@ -88,7 +89,7 @@ export async function readChecks(deps: CheckDeps, sha: string): Promise<CommitCh
       failures: null,
       url: '',
     }));
-    return { sha, finished: false, results, runUrl: null };
+    return { sha, finished: false, results, runUrl: null, startedAt: null };
   }
   const jobs = await deps.github.workflowJobs(deps.repo, run.id);
   const results: CheckResult[] = [];
@@ -114,7 +115,7 @@ export async function readChecks(deps: CheckDeps, sha: string): Promise<CommitCh
     results.push({ name: check.name, state: 'unfinished', failures: null, url: job.url });
   }
   const finished = results.every((result) => result.state !== 'unfinished');
-  return { sha, finished, results, runUrl: run.url };
+  return { sha, finished, results, runUrl: run.url, startedAt: run.createdAt };
 }
 
 export async function waitForChecks(

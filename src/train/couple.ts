@@ -42,10 +42,11 @@ async function committerDate(repo: Repo, sha: string): Promise<string> {
 
 export async function couple(
   repo: Repo,
-  input: { baseSha: string; cars: readonly Car[] },
+  input: { baseSha: string; cars: readonly Car[]; run?: string; runId?: string },
 ): Promise<Coupled> {
   const baseSha = await resolveSha(repo, input.baseSha);
   const date = await committerDate(repo, baseSha);
+  const runId = input.run ?? input.runId;
 
   let head = baseSha;
   const boarded: Car[] = [];
@@ -72,23 +73,30 @@ export async function couple(
         [head, carSha],
         boardMessage(car, listJoin.files),
         date,
+        runId,
       );
       boarded.push(car);
       joined.push({ car: car.id, files: listJoin.files });
       continue;
     }
 
-    head = await commitMerge(repo, merge.tree, [head, carSha], boardMessage(car), date);
+    head = await commitMerge(repo, merge.tree, [head, carSha], boardMessage(car), date, runId);
     boarded.push(car);
   }
 
   return { sha: head, boarded, bumped, joined };
 }
 
-export function trainBranch(baseSha: string, cars: readonly Car[]): string {
-  return `first-train/${shortHash(baseSha, ...cars.map((car) => car.sha))}`;
+function hashed(baseSha: string, shas: readonly string[], runId?: string): string {
+  const parts = [baseSha, ...shas];
+  if (runId !== undefined && runId !== '') parts.push(runId);
+  return shortHash(...parts);
 }
 
-export function pairBranch(baseSha: string, shas: readonly string[]): string {
-  return `first-train/pair-${shortHash(baseSha, ...shas)}`;
+export function trainBranch(baseSha: string, cars: readonly Car[], runId?: string): string {
+  return `first-train/${hashed(baseSha, cars.map((car) => car.sha), runId)}`;
+}
+
+export function pairBranch(baseSha: string, shas: readonly string[], runId?: string): string {
+  return `first-train/pair-${hashed(baseSha, shas, runId)}`;
 }
