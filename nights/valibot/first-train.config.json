@@ -3,6 +3,7 @@
   "queue": "open-circle/valibot",
   "base": "main",
   "syncBase": true,
+  "maxCars": 40,
   "node": "24",
   "setup": [
     "corepack enable",
