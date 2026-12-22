@@ -1,0 +1,16 @@
+{
+  "task": "31-small-findings",
+  "model": "deepseek-flash",
+  "exit": 0,
+  "startedAt": "2026-12-22T15:36:24.243Z",
+  "seconds": 333,
+  "usd": 0.039831,
+  "inputTokens": 2164875,
+  "outputTokens": 40365,
+  "tools": {
+    "calls": 53,
+    "successes": 52,
+    "errors": 1,
+    "denials": 0
+  }
+}

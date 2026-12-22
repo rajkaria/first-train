@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import {
   CommandSubagentRunner,
@@ -19,6 +20,8 @@ export interface MendInput {
   modelKeys: Record<string, string>;
   githubToken?: string;
   tirion?: string;
+  runDir?: string;
+  pair?: string;
 }
 
 export interface MendResult {
@@ -36,6 +39,27 @@ export interface MendResult {
 
 const INSTALL_PAGE = 'https://github.com/tirioncode/tirion';
 const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
+
+function launcherFile(): string {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const built = join(here, 'launch.js');
+  if (existsSync(built)) return built;
+  return join(here, 'launch.ts');
+}
+
+function launcherEnv(input: MendInput): Record<string, string> {
+  const env: Record<string, string> = { FIRST_TRAIN_CHILD_DIR: input.dir };
+  if (input.runDir !== undefined && input.runDir !== '') {
+    env.FIRST_TRAIN_CHILDREN_DIR = join(input.runDir, 'children');
+  }
+  if (input.pair !== undefined && input.pair !== '') env.FIRST_TRAIN_CHILD_PAIR = input.pair;
+  return env;
+}
+
+function nodeFlags(launcher: string): string[] {
+  if (!launcher.endsWith('.ts')) return [];
+  return ['--experimental-strip-types', '--disable-warning=ExperimentalWarning'];
+}
 
 const DENIED_TOOLS = [
   'shell',
@@ -187,6 +211,8 @@ export async function mend(input: MendInput): Promise<MendResult> {
   env.TIRION_BUILD_PROVIDER_PROFILE = provider;
   env.TIRION_BUILD_BASE_MODEL = model;
   env.TIRION_SESSION_COST_CAP_USD = String(input.capUsd);
+  Object.assign(env, launcherEnv(input));
+  const launcher = launcherFile();
 
   const tirionHome = await mkdtemp(join(tmpdir(), 'first-train-tirion-home-'));
   const rawSession = join(tirionHome, 'session.jsonl');
@@ -213,11 +239,13 @@ export async function mend(input: MendInput): Promise<MendResult> {
     ...DENIED_TOOLS.flatMap((tool) => ['--deny-tool', tool]),
   ];
 
+  const command = process.execPath;
+  const launchArgs = [...nodeFlags(launcher), launcher, program, ...args];
   const profile = createShellSubagentProfile({
     id: 'tirion-repair',
     name: 'tirion',
-    command: program,
-    args,
+    command,
+    args: launchArgs,
     cwd: input.dir,
     env,
     timeoutMs: input.timeoutMs,
@@ -227,7 +255,7 @@ export async function mend(input: MendInput): Promise<MendResult> {
     mode: 'local',
     root: input.dir,
     inheritEnv: false,
-    commandAllowlist: [program],
+    commandAllowlist: [command],
     timeoutMs: input.timeoutMs,
     maxOutputBytes: MAX_OUTPUT_BYTES,
   });

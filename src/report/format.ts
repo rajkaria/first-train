@@ -83,8 +83,18 @@ export function capWords(text: string, max: number): string {
   if (clean.length <= max) return clean;
   const cut = clean.slice(0, Math.max(1, max - 3));
   const space = cut.lastIndexOf(' ');
-  const base = (space > 0 ? cut.slice(0, space) : cut).replace(/[\s,;:.-]+$/, '');
+  const base = trimTrailingPunctuation(space > 0 ? cut.slice(0, space) : cut);
   return `${base}...`;
+}
+
+function isTrailingPunctuation(ch: string): boolean {
+  return ch === ' ' || ch === ',' || ch === ';' || ch === ':' || ch === '.' || ch === '-';
+}
+
+function trimTrailingPunctuation(text: string): string {
+  let end = text.length;
+  while (end > 0 && isTrailingPunctuation(text[end - 1]!)) end -= 1;
+  return text.slice(0, end);
 }
 
 export function defaultWords(facts: Facts): ReportWords {

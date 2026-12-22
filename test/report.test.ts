@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Entry } from '../src/ledger/ledger.js';
 import { readFacts } from '../src/report/facts.js';
-import { defaultWords } from '../src/report/format.js';
+import { capWords, defaultWords } from '../src/report/format.js';
 import { renderHtml } from '../src/report/html.js';
 import { renderMarkdown } from '../src/report/markdown.js';
 import { hasRuleSentence } from '../src/report/rules.js';
@@ -559,6 +559,29 @@ describe('morning report', () => {
     expect(facts.titles['5']).toBe('New title');
     expect(facts.leftOut.find((item) => item.id === '6')?.title).toBe('New draft');
     expect(renderMarkdown(facts, { headline: 'Report', text: 'Text.' })).not.toContain('Old draft');
+  });
+
+  it('handles long report text quickly', () => {
+    const longDigits = '9'.repeat(100_000);
+    const entries = [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', { open: 0, read: 0, ready: [], notReady: [], clashes: [] }),
+      entry(3, '2024-01-01T22:02:00.000Z', 'round.done', {
+        outcome: 'not-ready',
+        dropped: [],
+        repaired: [],
+        left: 0,
+        needsPerson: [{ id: '10+11', kind: 'neighbours', reason: 'A person must decide this pair.', crossSentence: longDigits }],
+      }),
+    ];
+    const started = Date.now();
+    const facts = readFacts(entries, { queue: 'owner/repo', repo: 'owner/repo' });
+    expect(facts.decisions).toHaveLength(1);
+    expect(Date.now() - started).toBeLessThan(100);
+    const dashes = `${'-'.repeat(100_000)}x${'z'.repeat(10)}`;
+    const capStarted = Date.now();
+    expect(capWords(dashes, 100_004)).toBe(`${'-'.repeat(100_000)}x...`);
+    expect(Date.now() - capStarted).toBeLessThan(100);
   });
 
   it('writes report files and remembers the opening words', async () => {

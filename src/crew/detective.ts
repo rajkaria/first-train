@@ -39,6 +39,26 @@ interface ParsedDiff {
   proofLines: Map<string, Set<string>>;
 }
 
+function nonEmptySuffix(text: string, prefix: string): string | null {
+  if (!text.startsWith(prefix)) return null;
+  const value = text.slice(prefix.length);
+  return value === '' ? null : value;
+}
+
+function diffFilePath(raw: string): string | null {
+  const git = nonEmptySuffix(raw, 'diff --git a/');
+  if (git !== null) {
+    const split = git.indexOf(' b/');
+    if (split > 0) {
+      const b = git.slice(split + ' b/'.length);
+      if (b !== '') return b;
+    }
+  }
+  const plus = nonEmptySuffix(raw, '+++ b/');
+  if (plus !== null) return plus;
+  return nonEmptySuffix(raw, '--- a/');
+}
+
 function parseDiff(diff: string): ParsedDiff {
   const sections = new Map<string, string[]>();
   const proofLines = new Map<string, Set<string>>();
@@ -54,17 +74,7 @@ function parseDiff(diff: string): ParsedDiff {
   }
 
   for (const raw of diff.split(/\r?\n/)) {
-    let file: string | null = null;
-    const git = raw.match(/^diff --git a\/(.+?) b\/(.+)$/);
-    if (git !== null) file = git[2]!;
-    else {
-      const plus = raw.match(/^\+\+\+ b\/(.+)$/);
-      if (plus !== null) file = plus[1]!;
-      else {
-        const minus = raw.match(/^--- a\/(.+)$/);
-        if (minus !== null) file = minus[1]!;
-      }
-    }
+    const file = diffFilePath(raw);
     if (file !== null) {
       current = file;
       ensure(file);

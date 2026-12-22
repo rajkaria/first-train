@@ -585,6 +585,8 @@ async function storedAttempt(
     sessionFile,
     modelKeys: ctx.modelKeys,
     githubToken: ctx.token,
+    runDir: ctx.runDir,
+    pair: id,
   });
   if (mendResult.sessionRefused === true) {
     ctx.ledger.write('session.refused', { id, attempt });

@@ -25,8 +25,12 @@ export function trainPullCount(facts: Facts): number {
   );
 }
 
+function madeByTirion(how: string): boolean {
+  return how === 'tirion' || how === 'lists+tirion';
+}
+
 export function repairedRepairs(facts: Facts): Facts['repairs'] {
-  return facts.repairs.filter((item) => item.outcome === 'repaired');
+  return facts.repairs.filter((item) => item.outcome === 'repaired' && madeByTirion(item.how));
 }
 
 export function repairedCount(facts: Facts): number {
@@ -34,10 +38,19 @@ export function repairedCount(facts: Facts): number {
 }
 
 export function joinedCount(facts: Facts): number {
-  if (facts.train === null) return 0;
-  return facts.train.cars
-    .filter((car) => car.how === 'list joined')
-    .reduce((sum, car) => sum + (car.numbers.length > 0 ? car.numbers.length : 1), 0);
+  const trainCount =
+    facts.train === null
+      ? 0
+      : facts.train.cars
+          .filter((car) => car.how === 'list joined')
+          .reduce((sum, car) => sum + (car.numbers.length > 0 ? car.numbers.length : 1), 0);
+  const repairCount = facts.repairs
+    .filter((item) => item.outcome === 'repaired' && item.how === 'lists')
+    .reduce((sum, item) => {
+      const parts = item.id.split('+').map((part) => part.trim()).filter((part) => part !== '');
+      return sum + Math.max(1, parts.length);
+    }, 0);
+  return trainCount + repairCount;
 }
 
 export function decisionCount(facts: Facts): number {

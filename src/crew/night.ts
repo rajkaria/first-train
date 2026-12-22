@@ -1,6 +1,7 @@
 import type { Context } from '../context.js';
 import { ensureBudgetLogged, overBudget } from './budget.js';
 import { acquireNightLock } from './night-lock.js';
+import { reapOrphans, stopChildren } from '../repair/orphans.js';
 import { runRound } from './round.js';
 import { ALIVE_TICK_MS, makeTracker, sleepWithAlive, timerTick } from './night-clock.js';
 import type { NightOptions, NightResult } from './night-types.js';
@@ -66,6 +67,7 @@ export async function night(ctx: Context, options: NightOptions): Promise<NightR
   const startMs = now().getTime();
   const tracker = makeTracker(startMs);
   const release = await acquireNightLock(ctx.runDir);
+  await reapOrphans(ctx.ledger, ctx.runDir);
   const timer = setInterval(() => timerTick(ctx, tracker, now), ALIVE_TICK_MS);
   let rounds = 0;
   let failedRounds = 0;
@@ -185,6 +187,7 @@ export async function night(ctx: Context, options: NightOptions): Promise<NightR
     return { rounds, stopped };
   } finally {
     clearInterval(timer);
+    await stopChildren(ctx.runDir);
     await release();
   }
 }

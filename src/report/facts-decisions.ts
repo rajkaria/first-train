@@ -3,6 +3,31 @@ import { arr, carId, idNumbers, obj, str, type Obj } from './facts-helpers.js';
 import type { CrossTableFact, DecisionFact, RivalFact } from './facts-types.js';
 import { ruleSentence } from './rules.js';
 
+function digitsAt(text: string, index: number): { value: string; end: number } | null {
+  let end = index;
+  while (end < text.length) {
+    const code = text.charCodeAt(end);
+    if (code < 48 || code > 57) break;
+    end += 1;
+  }
+  return end > index ? { value: text.slice(index, end), end } : null;
+}
+
+function digitRuns(text: string): { value: string; start: number; end: number }[] {
+  const runs: { value: string; start: number; end: number }[] = [];
+  let index = 0;
+  while (index < text.length) {
+    const digits = digitsAt(text, index);
+    if (digits === null) {
+      index += 1;
+      continue;
+    }
+    runs.push({ value: digits.value, start: index, end: digits.end });
+    index = digits.end;
+  }
+  return runs;
+}
+
 function parseCells(sentence: string, a: string, b: string): CrossTableFact | null {
   if (sentence.trim() === '') return null;
   const cells: CrossTableFact = {
@@ -19,20 +44,41 @@ function parseCells(sentence: string, a: string, b: string): CrossTableFact | nu
     if (code === b && tests === a) cells.codeBTestsA = value;
     if (code === b && tests === b) cells.codeBTestsB = value;
   };
-  for (const match of sentence.matchAll(/(\d+) passes the tests of (\d+)/g)) {
-    set(match[1]!, match[2]!, 'passes');
+  const runs = digitRuns(sentence);
+  const following = (run: { end: number }, phrase: string): { value: string; end: number } | null => {
+    if (!sentence.startsWith(phrase, run.end)) return null;
+    return digitsAt(sentence, run.end + phrase.length);
+  };
+  for (const run of runs) {
+    const next = following(run, ' passes the tests of ');
+    if (next !== null) set(run.value, next.value, 'passes');
   }
-  for (const match of sentence.matchAll(/(\d+) fails (\d+) tests? of (\d+)/g)) {
-    set(match[1]!, match[3]!, `fails ${match[2]}`);
+  for (const run of runs) {
+    const count = following(run, ' fails ');
+    if (count === null) continue;
+    const tests =
+      following(count, ' tests of ') ??
+      following(count, ' test of ');
+    if (tests !== null) set(run.value, tests.value, `fails ${count.value}`);
   }
-  for (const match of sentence.matchAll(/(\d+) fails the tests of (\d+)/g)) {
-    set(match[1]!, match[2]!, 'fails');
+  for (const run of runs) {
+    const next = following(run, ' fails the tests of ');
+    if (next !== null) set(run.value, next.value, 'fails');
   }
-  for (const match of sentence.matchAll(/(\d+) has no test files to run on (\d+)/g)) {
-    set(match[2]!, match[1]!, 'no tests');
+  for (const run of runs) {
+    const next = following(run, ' has no test files to run on ');
+    if (next !== null) set(next.value, run.value, 'no tests');
   }
-  for (const match of sentence.matchAll(/The run of (\d+) with the tests of (\d+) did not finish/g)) {
-    set(match[1]!, match[2]!, 'did not finish');
+  let from = 0;
+  while (from < sentence.length) {
+    const at = sentence.indexOf('The run of ', from);
+    if (at === -1) break;
+    const first = digitsAt(sentence, at + 'The run of '.length);
+    const second = first === null ? null : following(first, ' with the tests of ');
+    if (second !== null && sentence.startsWith(' did not finish', second.end)) {
+      set(first!.value, second.value, 'did not finish');
+    }
+    from = at + 1;
   }
   return cells;
 }

@@ -4,6 +4,7 @@ import { fetchBase, fetchPull } from '../queue/fetch.js';
 import { repairPair } from '../repair/repair-pair.js';
 import { baseline } from '../train/verify.js';
 import { UsageError } from './scan.js';
+import { reapOrphans, stopChildren } from '../repair/orphans.js';
 
 export interface RepairCommandIo {
   stdout: (text: string) => void;
@@ -70,6 +71,7 @@ export async function runRepairCommand(args: readonly string[], io: RepairComman
     runId: parsed.runId,
   });
   try {
+    await reapOrphans(ctx.ledger, ctx.runDir);
     const [aPull, bPull] = await Promise.all([
       ctx.github.pullRequest(ctx.config.queue, parsed.a),
       ctx.github.pullRequest(ctx.config.queue, parsed.b),
@@ -112,6 +114,7 @@ export async function runRepairCommand(args: readonly string[], io: RepairComman
     io.stderr(`Could not repair ${parsed.a} and ${parsed.b}: ${outcome.reason}\n`);
     return 1;
   } finally {
+    await stopChildren(ctx.runDir);
     await ctx.close();
   }
 }

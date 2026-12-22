@@ -4,11 +4,44 @@ import { questionKey, type AskReply, type AskRequest, type RunModel } from '../c
 import type { MendInput, MendResult } from '../repair/mender.js';
 import type { GateDeps } from '../sonar/gate.js';
 
+function isHexChar(ch: string): boolean {
+  const code = ch.charCodeAt(0);
+  return (code >= 48 && code <= 57) || (code >= 97 && code <= 102);
+}
+
+function dataBody(input: string, sameTag: boolean): string | null {
+  let from = 0;
+  while (from < input.length) {
+    const start = input.indexOf('DATA ', from);
+    if (start === -1) return null;
+    let tagEnd = start + 'DATA '.length;
+    while (tagEnd < input.length && isHexChar(input[tagEnd]!)) tagEnd += 1;
+    const tag = input.slice(start + 'DATA '.length, tagEnd);
+    if (tag !== '' && input[tagEnd] === '\n') {
+      const bodyStart = tagEnd + 1;
+      let close = bodyStart;
+      while (close < input.length) {
+        const at = input.indexOf('\nEND ', close);
+        if (at === -1) break;
+        let endTag = at + 5;
+        while (endTag < input.length && isHexChar(input[endTag]!)) endTag += 1;
+        const closing = input.slice(at + 5, endTag);
+        if (closing !== '' && (!sameTag || closing.startsWith(tag))) {
+          return input.slice(bodyStart, at);
+        }
+        close = at + 1;
+      }
+    }
+    from = start + 1;
+  }
+  return null;
+}
+
 export function dataOf(input: string): Record<string, unknown> {
-  const match = /DATA ([0-9a-f]+)\n([\s\S]*?)\nEND \1/.exec(input);
-  if (match === null) return {};
+  const body = dataBody(input, true);
+  if (body === null) return {};
   try {
-    const value: unknown = JSON.parse(match[2]!);
+    const value: unknown = JSON.parse(body);
     return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
   } catch {
     return {};
@@ -79,8 +112,8 @@ export async function scriptedMend(input: MendInput): Promise<MendResult> {
 }
 
 export function questionOf(request: AskRequest): string {
-  const match = /DATA [0-9a-f]+\n([\s\S]*?)\nEND [0-9a-f]+/.exec(request.input);
-  const payload = match !== null ? match[1]! : request.input;
+  const body = dataBody(request.input, false);
+  const payload = body !== null ? body : request.input;
   return questionKey(request.role, request.instructions, payload);
 }
 

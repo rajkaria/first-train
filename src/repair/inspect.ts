@@ -50,12 +50,75 @@ export function isTestFile(path: string): boolean {
   return ['.test.', '.spec.', '.test-d.', '_test.'].some((mark) => base.includes(mark));
 }
 
+function isWordChar(ch: string): boolean {
+  if (ch === '') return false;
+  const code = ch.charCodeAt(0);
+  return (
+    (code >= 48 && code <= 57) ||
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    code === 95
+  );
+}
+
+function isSpaceChar(ch: string): boolean {
+  if (ch === '') return false;
+  const code = ch.charCodeAt(0);
+  return (
+    code === 32 ||
+    code === 9 ||
+    code === 10 ||
+    code === 13 ||
+    code === 11 ||
+    code === 12 ||
+    code === 160 ||
+    code === 0x2028 ||
+    code === 0x2029 ||
+    code === 0x202f ||
+    code === 0x205f ||
+    code === 0x3000 ||
+    code === 0xfeff ||
+    (code >= 0x2000 && code <= 0x200a)
+  );
+}
+
+function isImportLine(line: string): boolean {
+  return line.startsWith('import') && !isWordChar(line[6] ?? '');
+}
+
+function isExportFrom(line: string): boolean {
+  if (!line.startsWith('export') || isWordChar(line[6] ?? '')) return false;
+  let from = 6;
+  while (from < line.length) {
+    const at = line.indexOf('from', from);
+    if (at === -1) return false;
+    if (!isWordChar(line[at - 1] ?? '') && !isWordChar(line[at + 4] ?? '')) return true;
+    from = at + 1;
+  }
+  return false;
+}
+
+function hasRequireCall(line: string): boolean {
+  let from = 0;
+  while (from < line.length) {
+    const at = line.indexOf('require', from);
+    if (at === -1) return false;
+    if (!isWordChar(line[at - 1] ?? '')) {
+      let index = at + 'require'.length;
+      while (index < line.length && isSpaceChar(line[index]!)) index += 1;
+      if (line[index] === '(') return true;
+    }
+    from = at + 1;
+  }
+  return false;
+}
+
 function ignoredTestLine(line: string): boolean {
   if (line === '') return true;
   if (!/[\p{L}\p{N}]/u.test(line)) return true;
-  if (/^import\b/.test(line)) return true;
-  if (/^export\b.*\bfrom\b/.test(line)) return true;
-  return /\brequire\s*\(/.test(line);
+  if (isImportLine(line)) return true;
+  if (isExportFrom(line)) return true;
+  return hasRequireCall(line);
 }
 
 function lineCounts(text: string): Map<string, number> {

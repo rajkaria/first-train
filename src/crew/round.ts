@@ -19,6 +19,7 @@ import { mendStep } from './round-mend.js';
 import { noteStep } from './round-note.js';
 import { planStep } from './round-plan.js';
 import { emptyState, resultFromState, unwrapState, type RoundResult, type RoundSnapshot, type RoundState } from './round-model.js';
+import { reapOrphans, stopChildren } from '../repair/orphans.js';
 
 export const ROUND_WORKFLOW_VERSION = 'round-v1';
 
@@ -175,6 +176,11 @@ function abortError(): Error {
 }
 
 export async function runRound(ctx: Context, options: RoundOptions = {}): Promise<RoundResult> {
+  await reapOrphans(ctx.ledger, ctx.runDir);
+  const onAbort = (): void => {
+    void stopChildren(ctx.runDir);
+  };
+  options.signal?.addEventListener('abort', onAbort, { once: true });
   const previous = options.previous !== undefined ? options.previous : readPreviousSnapshot(ctx);
   const errors: unknown[] = [];
   let hookError: unknown;
@@ -201,17 +207,21 @@ export async function runRound(ctx: Context, options: RoundOptions = {}): Promis
     input: { round: (options.now ?? (() => new Date()))().toISOString() },
     ...(options.signal === undefined ? {} : { signal: options.signal }),
   };
-  const output = checkpoint !== null
-    ? await runner.resume(workflow.workflow, runInput, { checkpoint })
-    : await runner.run(workflow.workflow, runInput);
-  if (output.status !== 'succeeded') {
-    if (options.signal?.aborted === true) throw abortError();
-    const record = objectOf(output.output);
-    const message = typeof record.error === 'string' ? record.error : 'The round failed.';
-    throw errorFromResult(message, errors, hookError);
+  try {
+    const output = checkpoint !== null
+      ? await runner.resume(workflow.workflow, runInput, { checkpoint })
+      : await runner.run(workflow.workflow, runInput);
+    if (output.status !== 'succeeded') {
+      if (options.signal?.aborted === true) throw abortError();
+      const record = objectOf(output.output);
+      const message = typeof record.error === 'string' ? record.error : 'The round failed.';
+      throw errorFromResult(message, errors, hookError);
+    }
+    const state = unwrapState(output.output) as RoundState;
+    return resultFromState(state);
+  } finally {
+    options.signal?.removeEventListener('abort', onAbort);
   }
-  const state = unwrapState(output.output) as RoundState;
-  return resultFromState(state);
 }
 
 export const round = runRound;

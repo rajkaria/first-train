@@ -4,6 +4,7 @@ import { openContext, type Context, type ContextOptions } from '../context.js';
 import { runRound } from '../crew/round.js';
 import type { RoundResult } from '../crew/round-model.js';
 import { startCaffeinate, type NightCommandIo } from './night.js';
+import { stopChildren } from '../repair/orphans.js';
 import { UsageError } from './scan.js';
 
 export interface RideCommandIo extends NightCommandIo {
@@ -89,6 +90,7 @@ export async function runRideCommand(args: readonly string[], io: RideCommandIo)
     for (const line of summaryLines(result)) io.stdout(`${line}\n`);
     return 0;
   } finally {
+    await stopChildren(ctx.runDir);
     await ctx.close();
   }
 }

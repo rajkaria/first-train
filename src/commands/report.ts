@@ -143,10 +143,10 @@ async function openFile(io: ReportCommandIo, file: string): Promise<void> {
     return;
   }
   if (process.platform === 'darwin') {
-    await run('open', [file]);
+    await run('/usr/bin/open', [file]);
     return;
   }
-  await run('xdg-open', [file]);
+  await run('/usr/bin/xdg-open', [file]);
 }
 
 export async function runReportCommand(args: readonly string[], io: ReportCommandIo): Promise<number> {

@@ -1,0 +1,16 @@
+{
+  "task": "30-orphans",
+  "model": "deepseek-flash",
+  "exit": 0,
+  "startedAt": "2026-12-22T15:25:19.860Z",
+  "seconds": 307,
+  "usd": 0.038007,
+  "inputTokens": 2104848,
+  "outputTokens": 31534,
+  "tools": {
+    "calls": 32,
+    "successes": 31,
+    "errors": 1,
+    "denials": 0
+  }
+}
