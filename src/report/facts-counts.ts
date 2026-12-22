@@ -1,26 +1,36 @@
 import type { Entry } from '../ledger/ledger.js';
 import { entryKey } from '../ledger/keys.js';
+import { spendSummary } from '../crew/budget.js';
 import { arr, idNumbers, num, obj, roundUsd, str, strings } from './facts-helpers.js';
 import type { ClashFact, ErrorFact, Facts, GapFact, RefusedFact, RepairFact, RoleSpend } from './facts-types.js';
 
+function refusedFact(entry: Entry): RefusedFact {
+  return {
+    id: str(entry.id),
+    rule: str(entry.rule),
+    file: str(entry.file),
+    detail: str(entry.detail),
+    attempt: num(entry.attempt),
+    seq: entry.seq,
+  };
+}
+
+function betterRefusal(current: RefusedFact, next: RefusedFact): boolean {
+  if (next.rule !== 'nothing-changed' && current.rule === 'nothing-changed') return true;
+  if (next.rule === current.rule) return false;
+  return current.rule === 'nothing-changed';
+}
+
 export function readRefused(entries: readonly Entry[]): RefusedFact[] {
-  const seen = new Set<string>();
-  const refused: RefusedFact[] = [];
+  const byAttempt = new Map<string, RefusedFact>();
   for (const entry of entries) {
     if (entry.kind !== 'repair.refused') continue;
-    const key = entryKey(entry);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    refused.push({
-      id: str(entry.id),
-      rule: str(entry.rule),
-      file: str(entry.file),
-      detail: str(entry.detail),
-      attempt: num(entry.attempt),
-      seq: entry.seq,
-    });
+    const next = refusedFact(entry);
+    const key = `${next.id}\u0000${next.attempt}`;
+    const current = byAttempt.get(key);
+    if (current === undefined || betterRefusal(current, next)) byAttempt.set(key, next);
   }
-  return refused;
+  return [...byAttempt.values()].sort((a, b) => a.seq - b.seq);
 }
 
 export function readErrors(entries: readonly Entry[]): ErrorFact[] {
@@ -47,27 +57,11 @@ export function readErrors(entries: readonly Entry[]): ErrorFact[] {
 }
 
 export function readSpend(entries: readonly Entry[]): { total: number; byRole: RoleSpend[] } {
-  const map = new Map<string, RoleSpend>();
-  const seen = new Set<string>();
-  for (const entry of entries) {
-    if (entry.kind !== 'agent.asked') continue;
-    const key = entryKey(entry);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const role = str(entry.role) || 'unknown';
-    const current = map.get(role) ?? { role, usd: 0, tokensIn: 0, tokensOut: 0, calls: 0, seqs: [] };
-    current.usd += num(entry.usd);
-    current.tokensIn += num(entry.tokensIn);
-    current.tokensOut += num(entry.tokensOut);
-    current.calls += 1;
-    current.seqs.push(entry.seq);
-    map.set(role, current);
-  }
-  const byRole = [...map.values()]
+  const summary = spendSummary(entries);
+  const byRole = summary.byRole
     .map((item) => ({ ...item, usd: roundUsd(item.usd) }))
     .sort((a, b) => b.usd - a.usd || a.role.localeCompare(b.role));
-  const total = roundUsd(byRole.reduce((sum, item) => sum + item.usd, 0));
-  return { total, byRole };
+  return { total: roundUsd(summary.total), byRole };
 }
 
 export function readPulls(entries: readonly Entry[]): {

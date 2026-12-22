@@ -3,6 +3,7 @@ import { readCutOff, readErrors, readPulls, readRefused, readSpend, readTimes, r
 import { readDecisions } from './facts-decisions.js';
 import { str } from './facts-helpers.js';
 import { readCorrections } from './facts-corrections.js';
+import { readHiddenPairs } from './facts-hidden.js';
 import { readLeftOut, readRivals } from './facts-people.js';
 import { readRepairs } from './facts-repairs.js';
 import { readTitleMaps } from './facts-titles.js';
@@ -16,8 +17,8 @@ export function readFacts(entries: readonly Entry[], options: { queue: string; r
   const titleMaps = readTitleMaps(entries);
   const times = readTimes(entries);
   const { queue, clashes } = readQueue(entries);
-  const train = readTrain(entries, options.queue, titleMaps.titles, titleMaps.authors);
-  const repairs = readRepairs(entries, titleMaps.titles, options.queue);
+  const train = readTrain(entries, options.repo, titleMaps.titles, titleMaps.authors);
+  const repairs = readRepairs(entries, titleMaps.titles, options.repo);
   const rivals = readRivals(entries, titleMaps.titles);
   const onTrain = new Set<number>();
   if (train !== null) {
@@ -50,6 +51,7 @@ export function readFacts(entries: readonly Entry[], options: { queue: string; r
     queue,
     clashes: clashes.map((clash) => ({ ...clash })),
     train,
+    hiddenPairs: readHiddenPairs(entries),
     trainReason: readTrainReason(entries),
     decisions,
     repairs,

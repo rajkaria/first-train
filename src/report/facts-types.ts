@@ -4,6 +4,7 @@ export interface ClashFact {
   files: string[];
   repaired: boolean;
   soft?: boolean;
+  hidden?: boolean;
   seq: number;
 }
 
@@ -83,6 +84,24 @@ export interface RepairFact {
   proofUrls: string[];
   branch: string;
   usd: number;
+  seq: number;
+}
+
+export interface RunEvidenceFact {
+  cars: string[];
+  light: string;
+  url: string;
+  failures: string[];
+}
+
+export interface HiddenPairFact {
+  a: string;
+  b: string;
+  dropped: string;
+  kept: string;
+  failures: string[];
+  runs: RunEvidenceFact[];
+  proven: boolean;
   seq: number;
 }
 
@@ -171,6 +190,7 @@ export interface Facts {
   queue: QueueFacts;
   clashes: ClashFact[];
   train: TrainFacts | null;
+  hiddenPairs: HiddenPairFact[];
   trainReason: { outcome: string; reason: string; seq: number } | null;
   decisions: DecisionFact[];
   repairs: RepairFact[];

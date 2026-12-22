@@ -48,6 +48,7 @@ table.cross thead th,table.cross tbody th{font-family:ui-monospace,SFMono-Regula
 .map .edge.soft{stroke:var(--muted);stroke-dasharray:4 3}
 .map .edge.clash{stroke:var(--ink)}
 .map .edge.repaired{stroke:var(--good);stroke-width:2.2}
+.map .edge.hidden{stroke:var(--accent);stroke-width:2.2;stroke-dasharray:2 4}
 .map .node{stroke-width:1.6}
 .map .node-text{font:600 10px ui-monospace,SFMono-Regular,Menlo,monospace;fill:var(--ink)}
 .state-train .node{fill:var(--accent);stroke:var(--accent)}
@@ -65,6 +66,7 @@ table.cross thead th,table.cross tbody th{font-family:ui-monospace,SFMono-Regula
 .legend-line{width:24px;height:0;border-top:2px solid var(--ink);display:inline-block}
 .legend-line.edge.soft{border-top:2px dashed var(--muted)}
 .legend-line.edge.repaired{border-top:2px solid var(--good)}
+.legend-line.edge.hidden{border-top:2px dotted var(--accent)}
 details{margin:10px 0}
 summary{cursor:pointer;font-weight:600}
 details ul{margin-top:8px}

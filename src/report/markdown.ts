@@ -8,6 +8,9 @@ import {
   clashSummary,
   correctionLine,
   decisionCards,
+  hiddenAction,
+  hiddenPairSentence,
+  hiddenTestsText,
   leftOutView,
   nextStep,
   numberRows,
@@ -98,6 +101,26 @@ function trainSection(facts: Facts): string[] {
   return out;
 }
 
+function hiddenSection(facts: Facts): string[] {
+  if (facts.hiddenPairs.length === 0) return [];
+  const out = ['## Clean in git, broken together', ''];
+  for (const pair of facts.hiddenPairs) {
+    out.push(hiddenPairSentence(pair), '');
+    const tests = hiddenTestsText(pair);
+    if (tests !== '') out.push(`Tests: ${md(tests)}.`, '');
+    const links = pair.runs
+      .filter((run) => safeMdUrl(run.url) !== '')
+      .map((run) => `[${md(joinWithAnd(run.cars.map(String)) || 'check run')}](${safeMdUrl(run.url)})`);
+    if (links.length > 0) out.push(`Checks: ${links.join(', ')}.`, '');
+    out.push(md(hiddenAction(facts, pair)), '');
+  }
+  return out;
+}
+
+function safeMdUrl(url: string): string {
+  return /^https?:\/\//i.test(url.trim()) ? url.trim() : '';
+}
+
 function crossTable(card: DecisionView, cross: CrossTableFact): string[] {
   return [
     `| | tests of ${md(card.a)} | tests of ${md(card.b)} |`,
@@ -151,17 +174,19 @@ function crewSection(facts: Facts): string[] {
 }
 
 function legendLine(): string {
-  return 'Legend: circles show on the train, needs a person, left out, waiting. Lines show clash, code can join the lists, repaired.';
+  return 'Legend: circles show on the train, needs a person, left out, waiting. Lines show clash, code can join the lists, repaired, or fails only when tested together.';
 }
 
 function clashSection(facts: Facts): string[] {
   const out = ['## Clash map', '', md(clashSummary(facts))];
-  if (facts.clashes.length > 0) {
+  if (facts.clashes.length > 0 || facts.hiddenPairs.length > 0) {
     out.push(legendLine(), '');
-    const count = facts.clashes.length;
-    out.push(`<details><summary>All ${count} ${plural(count, 'clashing pair', 'clashing pairs')}</summary>`, '');
-    for (const clash of facts.clashes) out.push(`- ${md(clashLine(clash))}`);
-    out.push('</details>');
+    if (facts.clashes.length > 0) {
+      const count = facts.clashes.length;
+      out.push(`<details><summary>All ${count} ${plural(count, 'clashing pair', 'clashing pairs')}</summary>`, '');
+      for (const clash of facts.clashes) out.push(`- ${md(clashLine(clash))}`);
+      out.push('</details>');
+    }
   }
   out.push('');
   return out;
@@ -206,6 +231,7 @@ export function renderMarkdown(facts: Facts, words: MarkdownWords): string {
     ...opening(facts, words),
     ...nextLine(facts),
     ...trainSection(facts),
+    ...hiddenSection(facts),
     ...decisionsSection(facts),
     ...repairsSection(facts),
     ...crewSection(facts),

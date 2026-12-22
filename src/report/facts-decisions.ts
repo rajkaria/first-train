@@ -1,6 +1,7 @@
 import type { Entry } from '../ledger/ledger.js';
 import { arr, carId, idNumbers, obj, str, type Obj } from './facts-helpers.js';
-import type { CrossTableFact, DecisionFact, RivalFact } from './facts-types.js';
+import type { CrossTableFact, DecisionFact, RefusedFact, RivalFact } from './facts-types.js';
+import { readRefused } from './facts-counts.js';
 import { ruleSentence } from './rules.js';
 
 function digitsAt(text: string, index: number): { value: string; end: number } | null {
@@ -145,7 +146,7 @@ function seedOf(raw: Obj, seq: number, titles: Map<string, string>, rival: Rival
 }
 
 interface PairExtras {
-  refused: Entry | null;
+  refused: RefusedFact | null;
   branch: string;
   gateBlame: string;
 }
@@ -159,11 +160,12 @@ function pairExtras(entries: readonly Entry[]): Map<string, PairExtras> {
     map.set(id, created);
     return created;
   };
+  for (const refused of readRefused(entries)) {
+    if (refused.id === '') continue;
+    const extras = get(refused.id);
+    if (extras.refused === null || refused.rule !== 'nothing-changed') extras.refused = refused;
+  }
   for (const entry of entries) {
-    if (entry.kind === 'repair.refused') {
-      const id = str(entry.id);
-      if (id !== '') get(id).refused = entry;
-    }
     if (entry.kind === 'repair.done') {
       const id = str(entry.id);
       if (id === '') continue;
@@ -187,13 +189,14 @@ function pairExtras(entries: readonly Entry[]): Map<string, PairExtras> {
   return map;
 }
 
-function refusedSentence(refused: Entry, pair: { a: string; b: string }): string {
-  return ruleSentence(str(refused.rule), {
+function lastRefusalText(refused: RefusedFact, pair: { a: string; b: string }): string {
+  const what = ruleSentence(str(refused.rule), {
     file: str(refused.file),
     detail: str(refused.detail),
     a: pair.a,
     b: pair.b,
   });
+  return what === '' ? what : what[0]!.toUpperCase() + what.slice(1);
 }
 
 function decisionReason(
@@ -203,8 +206,9 @@ function decisionReason(
   pair: { a: string; b: string },
 ): string {
   const reason = rival?.why || str(seed.raw.why) || str(seed.raw.reason) || 'A person must decide this pair.';
-  if (extras.refused !== null && /both repair attempts were refused/i.test(reason)) {
-    return refusedSentence(extras.refused, pair);
+  if (/both repair attempts were refused/i.test(reason)) {
+    if (extras.refused === null) return 'Both repairs were refused.';
+    return `Both repairs were refused. ${lastRefusalText(extras.refused, pair)}`;
   }
   return reason;
 }
@@ -306,7 +310,7 @@ export function readDecisions(
   for (const rival of rivals) if (!seeds.has(rival.id)) seeds.set(rival.id, seedOf(rival as unknown as Obj, rival.seq, titles, rival));
   const decisions: DecisionFact[] = [];
   for (const [id, seed] of seeds) {
-    const found = extras.get(id) ?? { refused: null, branch: '', gateBlame: '' };
+    const found: PairExtras = extras.get(id) ?? { refused: null, branch: '', gateBlame: '' };
     const decision = decisionFrom(seed, id, rivalMap.get(id) ?? null, found);
     if (decision === null) continue;
     const nums = idNumbers(decision.id);

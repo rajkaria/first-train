@@ -43,7 +43,10 @@ function classify(reason: string, base: string): Kind {
   if (lower.startsWith('it fails with ')) {
     return { key: 'crowd', label: 'Crowd', open: true };
   }
-  if (lower.startsWith('it clashes with ') && lower.includes('when the checks run')) {
+  if (
+    (lower.startsWith('it clashes with ') && lower.includes('when the checks run')) ||
+    (lower.startsWith('fails') && lower.includes('together with'))
+  ) {
     return { key: 'checks-together', label: 'Checks failed together', open: true };
   }
   if (lower.includes('nearly the same entry') || lower.startsWith('both make the same fix')) {

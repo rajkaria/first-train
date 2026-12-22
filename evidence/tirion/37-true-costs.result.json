@@ -1,0 +1,16 @@
+{
+  "task": "37-true-costs",
+  "model": "deepseek-flash",
+  "exit": 0,
+  "startedAt": "2026-12-22T17:26:04.105Z",
+  "seconds": 492,
+  "usd": 0.071694,
+  "inputTokens": 5483073,
+  "outputTokens": 60008,
+  "tools": {
+    "calls": 77,
+    "successes": 75,
+    "errors": 2,
+    "denials": 0
+  }
+}

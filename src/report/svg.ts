@@ -15,6 +15,7 @@ export const EDGE_LEGEND = [
   { key: 'edge clash', label: 'Clash' },
   { key: 'edge soft', label: 'Code can join the lists' },
   { key: 'edge repaired', label: 'Repaired' },
+  { key: 'edge hidden', label: 'Fails only when tested together' },
 ];
 
 function endpoints(clashes: readonly ClashFact[]): string[] {
@@ -116,6 +117,7 @@ function positions(nodes: readonly string[]): { points: Map<string, Point>; size
 }
 
 function edgeClass(clash: ClashFact): string {
+  if (clash.hidden === true) return 'edge hidden';
   if (clash.repaired) return 'edge repaired';
   if (clash.soft === true) return 'edge soft';
   return 'edge clash';
@@ -157,8 +159,21 @@ function groupSvg(
   return `<svg class="map" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${escapeHtml(label)}">${lines.join('')}${circles.join('')}</svg>`;
 }
 
+function mapEdges(facts: Facts): ClashFact[] {
+  const hidden: ClashFact[] = facts.hiddenPairs.map((pair) => ({
+    a: pair.a,
+    b: pair.b,
+    files: [],
+    repaired: false,
+    hidden: true,
+    seq: pair.seq,
+  }));
+  return [...facts.clashes, ...hidden];
+}
+
 export function clashMap(facts: Facts): string {
-  if (facts.clashes.length === 0) {
+  const edges = mapEdges(facts);
+  if (edges.length === 0) {
     return '<p class="quiet">No pull requests clash on this base.</p>';
   }
   const trainNumbers = new Set<string>();
@@ -173,11 +188,11 @@ export function clashMap(facts: Facts): string {
   const leftNumbers = new Set<string>();
   for (const item of facts.leftOut) for (const number of item.numbers) leftNumbers.add(String(number));
   const states = new Map<string, string>();
-  for (const node of endpoints(facts.clashes)) {
+  for (const node of endpoints(edges)) {
     states.set(node, nodeState(node, trainNumbers, decisionNumbers, leftNumbers));
   }
-  const groups = components(facts.clashes);
-  const parts = groups.map((nodes) => groupSvg(nodes, facts.clashes, states, facts.titles));
+  const groups = components(edges);
+  const parts = groups.map((nodes) => groupSvg(nodes, edges, states, facts.titles));
   return `<div class="map-grid">${parts.join('')}</div>`;
 }
 

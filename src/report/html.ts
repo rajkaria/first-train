@@ -10,6 +10,9 @@ import {
   clashSummary,
   correctionLine,
   decisionCards,
+  hiddenAction,
+  hiddenPairSentence,
+  hiddenTestsText,
   leftOutView,
   nextStep,
   numberRows,
@@ -38,7 +41,13 @@ function linkOrText(url: string, text: string): string {
 
 function pullLink(facts: Facts, number: number): string {
   if (number <= 0) return '';
+  if (facts.queueRepo !== facts.repo) return h(String(number));
   return linkOrText(`https://github.com/${facts.queueRepo}/pull/${number}`, String(number));
+}
+
+function ownPullLink(facts: Facts, number: number): string {
+  if (number <= 0) return '';
+  return linkOrText(`https://github.com/${facts.repo}/pull/${number}`, String(number));
 }
 
 function pullLinkText(facts: Facts, id: string, title: string): string {
@@ -57,10 +66,10 @@ function headerSection(facts: Facts, words: HtmlWords): string {
   const step = nextStep(facts);
   let next = `<div class="next none"><p>${h(step.text)}</p></div>`;
   if (step.train) {
-    const href = safeHref(step.pullUrl) || (step.pull > 0 ? safeHref(`https://github.com/${facts.queueRepo}/pull/${step.pull}`) : '');
+    const href = safeHref(step.pullUrl) || (step.pull > 0 ? safeHref(`https://github.com/${facts.repo}/pull/${step.pull}`) : '');
     const button = href === '' ? `<span class="button">${h(step.text)}</span>` : `<a class="button" href="${h(href)}" rel="noreferrer">${h(step.text)}</a>`;
     const branchPart = step.branch === '' ? '' : `Branch <span class="num">${h(step.branch)}</span>`;
-    const pullPart = step.pull > 0 ? `Pull request ${pullLink(facts, step.pull)}` : '';
+    const pullPart = step.pull > 0 ? `Pull request ${ownPullLink(facts, step.pull)}` : '';
     const parts = [branchPart, pullPart].filter((part) => part !== '').join('. ');
     const branch = parts === '' ? '' : `<p class="branch">${parts}.</p>`;
     next = `<div class="next">${button}${branch}</div>`;
@@ -91,6 +100,23 @@ function trainSection(facts: Facts): string {
   } else {
     const reason = train.gate.reason === '' ? '' : ` ${h(train.gate.reason)}`;
     out.push(`<p class="proof">Quality gate: ${linkOrText(train.gate.url, train.gate.state)}.${reason}</p>`);
+  }
+  out.push('</section>');
+  return out.join('');
+}
+
+function hiddenSection(facts: Facts): string {
+  if (facts.hiddenPairs.length === 0) return '';
+  const out = ['<section><h2>Clean in git, broken together</h2>'];
+  for (const pair of facts.hiddenPairs) {
+    out.push(`<p>${h(hiddenPairSentence(pair))}</p>`);
+    const tests = hiddenTestsText(pair);
+    if (tests !== '') out.push(`<p>Tests: ${h(tests)}.</p>`);
+    const links = pair.runs
+      .filter((run) => safeHref(run.url) !== '')
+      .map((run) => linkOrText(run.url, joinWithAnd(run.cars.map(String)) || 'check run'));
+    if (links.length > 0) out.push(`<p>Checks: ${links.join(', ')}.</p>`);
+    out.push(`<p>${h(hiddenAction(facts, pair))}</p>`);
   }
   out.push('</section>');
   return out.join('');
@@ -156,11 +182,13 @@ function legendHtml(): string {
 function clashSection(facts: Facts): string {
   const out = ['<section><h2>Clash map</h2>', `<p class="clash-summary">${h(clashSummary(facts))}</p>`];
   out.push(clashMap(facts));
-  if (facts.clashes.length > 0) {
+  if (facts.clashes.length > 0 || facts.hiddenPairs.length > 0) {
     out.push(legendHtml());
-    const lines = facts.clashes.map((clash) => `<li>${h(clashLine(clash))}</li>`).join('');
-    const count = facts.clashes.length;
-    out.push(`<details class="pairs"><summary>All ${count} ${plural(count, 'clashing pair', 'clashing pairs')}</summary><ul>${lines}</ul></details>`);
+    if (facts.clashes.length > 0) {
+      const lines = facts.clashes.map((clash) => `<li>${h(clashLine(clash))}</li>`).join('');
+      const count = facts.clashes.length;
+      out.push(`<details class="pairs"><summary>All ${count} ${plural(count, 'clashing pair', 'clashing pairs')}</summary><ul>${lines}</ul></details>`);
+    }
   }
   out.push('</section>');
   return out.join('');
@@ -209,6 +237,7 @@ export function renderHtml(facts: Facts, words: HtmlWords): string {
   const body = [
     headerSection(facts, words),
     trainSection(facts),
+    hiddenSection(facts),
     decisionsSection(facts),
     repairsSection(facts),
     crewSection(facts),

@@ -100,8 +100,16 @@ function whyText(why: unknown): string {
   }
   if (kind === 'hidden-pair') {
     const withId = str(record.with);
-    const which = failures.length > 0 ? `: ${failures.join(', ')}` : '';
-    return `It clashes with ${withId || 'another pull request'} when the checks run${which}.`;
+    const runs = arr(record.runs);
+    let count = failures.length;
+    if (count === 0) {
+      for (const run of runs) {
+        const item = obj(run);
+        if (item !== null && str(item.light) === 'red') count = strings(item.failures).length;
+      }
+    }
+    const what = count > 0 ? `fails ${count} ${count === 1 ? 'test' : 'tests'}` : 'fails';
+    return `${what} together with ${withId || 'another pull request'}`;
   }
   if (kind === 'crowd') {
     const withIds = strings(record.with);

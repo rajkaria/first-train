@@ -165,6 +165,19 @@ function decideSentence(facts: Facts): Sentence | null {
   };
 }
 
+function hiddenSentence(facts: Facts): Sentence | null {
+  const pairs = facts.hiddenPairs;
+  if (pairs.length === 0) return null;
+  if (pairs.length === 1) {
+    const pair = pairs[0]!;
+    const count = pair.failures.length;
+    const tests = count > 0 ? ` ${count} ${plural(count, 'test', 'tests')}` : ' tests';
+    return { id: 'hidden', text: `${pair.a} and ${pair.b} merge cleanly but fail${tests} together.` };
+  }
+  const names = joinWithAnd(pairs.map((pair) => `${pair.a} and ${pair.b}`));
+  return { id: 'hidden', text: `${pairs.length} pairs merge cleanly but fail tests together: ${names}.` };
+}
+
 function sameFixSentence(facts: Facts): Sentence | null {
   const pairs = sameFixPairs(facts);
   if (pairs.length === 0) return null;
@@ -239,6 +252,7 @@ export function trueSentences(facts: Facts): Sentence[] {
     out.push(noTrainSentence(facts));
   }
   for (const make of [
+    hiddenSentence,
     repairedSentence,
     listsSentence,
     decideSentence,
@@ -274,7 +288,7 @@ export function sentencesHash(sentences: readonly Sentence[]): string {
 
 export function fallbackIds(sentences: readonly Sentence[]): string[] {
   const present = new Set(sentences.map((sentence) => sentence.id));
-  const picked = ['decide', 'repaired', 'gate'].filter((id) => present.has(id));
+  const picked = ['hidden', 'decide', 'repaired', 'gate'].filter((id) => present.has(id));
   if (picked.length > 0) return picked;
   return sentences.length > 0 ? [sentences[0]!.id] : [];
 }

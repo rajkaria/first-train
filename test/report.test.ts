@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Entry } from '../src/ledger/ledger.js';
 import { readFacts } from '../src/report/facts.js';
 import { capWords, defaultWords } from '../src/report/format.js';
+import { fallbackIds, offeredSentences, trueSentences } from '../src/report/sentences.js';
 import { renderHtml } from '../src/report/html.js';
 import { renderMarkdown } from '../src/report/markdown.js';
 import { hasRuleSentence } from '../src/report/rules.js';
@@ -221,7 +222,7 @@ describe('morning report', () => {
     expect(facts.checksRun).toBe(1);
     expect(facts.pullsOpened).toBe(1);
     expect(facts.pullsClosed).toBe(1);
-    expect(facts.spend.byRole.map((role) => role.role)).toEqual(['dispatcher', 'detective']);
+    expect(facts.spend.byRole.map((role) => role.role)).toEqual(['tirion', 'dispatcher', 'detective']);
     expect(facts.errors[0]?.message).toBe('The checks did not finish.');
     expect(facts.empty).toBe(false);
 
@@ -751,6 +752,221 @@ describe('morning report', () => {
     expect(md).toContain('## The crew');
     expect(md).toContain(line);
     expect(html).toContain(line);
+  });
+
+  it('counts every cost once, including repairs, across a restart', () => {
+    const asked = {
+      role: 'dispatcher',
+      model: 'm',
+      question: 'q1',
+      answer: 'a1',
+      tokensIn: 10,
+      tokensOut: 5,
+      usd: 0.03,
+      priced: true,
+    };
+    const entries: Entry[] = [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', { open: 0, read: 0, ready: [], clashes: [] }),
+      entry(3, '2024-01-01T22:02:00.000Z', 'agent.asked', asked),
+      entry(4, '2024-01-01T22:03:00.000Z', 'agent.asked', { ...asked, role: 'detective', question: 'q2', usd: 0.02 }),
+      entry(5, '2024-01-01T22:04:00.000Z', 'repair.attempt', { id: '1648+1741', attempt: 1, usd: 0.1, key: 'a' }),
+      entry(6, '2024-01-01T22:05:00.000Z', 'repair.done', {
+        id: '1648+1741',
+        outcome: 'repaired',
+        how: 'tirion',
+        usd: 0.1,
+        attempts: [{ attempt: 1, usd: 0.1, outcome: 'accepted' }],
+      }),
+      entry(7, '2024-01-01T22:06:00.000Z', 'agent.asked', { ...asked }),
+      entry(8, '2024-01-01T22:07:00.000Z', 'repair.attempt', { id: '1648+1741', attempt: 1, usd: 0.1, key: 'a' }),
+    ];
+    const facts = readFacts(entries, { queue: 'owner/repo', repo: 'owner/repo' });
+    const plainSum = 0.03 + 0.02 + 0.1;
+    expect(facts.spend.total).toBeCloseTo(plainSum, 4);
+    expect(facts.spend.byRole.find((role) => role.role === 'tirion')?.usd).toBeCloseTo(0.1, 4);
+    const md = renderMarkdown(facts, { headline: 'Report', text: 'Text.' });
+    const html = renderHtml(facts, { headline: 'Report', text: 'Text.' });
+    expect(md).toContain('Total $0.15.');
+    expect(md).toContain('tirion');
+    expect(html).toContain('Total $0.15.');
+    expect(html).toContain('tirion');
+  });
+
+  it('shows a hidden pair apart from the clash count with its tests and runs', () => {
+    const failures = [
+      'packages/to-json-schema/src/a.test.ts > suite first test',
+      'packages/to-json-schema/src/a.test.ts > suite second test',
+      'packages/to-json-schema/src/a.test.ts > suite third test',
+      'packages/to-json-schema/src/a.test.ts > suite fourth test',
+      'packages/to-json-schema/src/a.test.ts > suite fifth test',
+      'packages/to-json-schema/src/a.test.ts > suite sixth test',
+    ];
+    const entries: Entry[] = [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', {
+        config: { queue: 'open-circle/valibot', repo: 'rajkaria/valibot' },
+      }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', {
+        open: 4,
+        read: 4,
+        ready: [
+          { number: 1648, title: 'Picklist keys', author: 'a' },
+          { number: 1784, title: 'Empty picklist', author: 'b' },
+          { number: 10, title: 'Ten', author: 'c' },
+          { number: 11, title: 'Eleven', author: 'd' },
+        ],
+        notReady: [],
+        clashes: [{ a: 10, b: 11, files: ['x.ts'] }],
+      }),
+      entry(3, '2024-01-01T22:02:00.000Z', 'train.dropped', {
+        id: '1784',
+        why: {
+          kind: 'hidden-pair',
+          with: '1648',
+          failures,
+          runs: [
+            { cars: ['1648'], light: 'green', url: 'https://github.com/rajkaria/valibot/actions/runs/1', failures: [] },
+            { cars: ['1784'], light: 'green', url: 'https://github.com/rajkaria/valibot/actions/runs/2', failures: [] },
+            {
+              cars: ['1648', '1784'],
+              light: 'red',
+              url: 'https://github.com/rajkaria/valibot/actions/runs/3',
+              failures,
+            },
+          ],
+        },
+      }),
+      entry(4, '2024-01-01T22:03:00.000Z', 'train.done', {
+        outcome: 'ready',
+        branch: 'first-train/abc123def456',
+        sha: 'trainsha',
+        pull: 12,
+        pullUrl: 'https://github.com/rajkaria/valibot/pull/12',
+        ids: ['1648'],
+        cars: [{ id: '1648', numbers: [1648], title: 'Picklist keys' }],
+      }),
+    ];
+    const facts = readFacts(entries, { queue: 'open-circle/valibot', repo: 'rajkaria/valibot' });
+    expect(facts.hiddenPairs).toHaveLength(1);
+    expect(facts.hiddenPairs[0]?.proven).toBe(true);
+    expect(facts.leftOut.find((item) => item.id === '1784')?.reason).toBe(
+      'fails 6 tests together with 1648',
+    );
+    const sentence = trueSentences(facts).find((item) => item.id === 'hidden');
+    expect(sentence?.text).toBe('1648 and 1784 merge cleanly but fail 6 tests together.');
+    expect(fallbackIds(offeredSentences(facts))[0]).toBe('hidden');
+    expect(defaultWords(facts).text).toContain('1648 and 1784 merge cleanly but fail 6 tests together.');
+    const md = renderMarkdown(facts, { headline: 'Report', text: 'Text.' });
+    const html = renderHtml(facts, { headline: 'Report', text: 'Text.' });
+    expect(md).toContain('## Clean in git, broken together');
+    expect(html).toContain('<h2>Clean in git, broken together</h2>');
+    const line = '1648 and 1784 merge without a conflict. Together they fail 6 tests that pass for each one alone.';
+    expect(md).toContain(line);
+    expect(html).toContain(line);
+    expect(md).toContain('first test');
+    expect(md).not.toContain('packages/to-json-schema/src/a.test.ts');
+    expect(md).toContain('and 1 more');
+    expect(md).toContain('https://github.com/rajkaria/valibot/actions/runs/1');
+    expect(md).toContain('1784 was left out. 1648 is on the train.');
+    expect(html).toContain('1784 was left out. 1648 is on the train.');
+    expect(md).toContain('Fails 6 tests together with 1648.');
+    expect(md).toContain('1 pair clashes.');
+    expect(md).toContain('1 pair fails only when tested together.');
+    expect(html).toContain('edge hidden');
+    expect(html).toContain('Fails only when tested together');
+    expect(html).toContain('href="https://github.com/rajkaria/valibot/actions/runs/1"');
+    expect(html).not.toContain('https://github.com/open-circle/valibot/pull/1648');
+  });
+
+  it('groups refused findings into one line for each attempt and keeps the last real reason', () => {
+    const refusals = [
+      { rule: 'markers', file: 'packages/to-json-schema/README.md', detail: 'a' },
+      { rule: 'markers', file: 'packages/to-json-schema/README.md', detail: 'b' },
+      { rule: 'nothing-changed', file: 'packages/to-json-schema/README.md', detail: 'c' },
+    ];
+    const entries: Entry[] = [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', { open: 0, read: 0, ready: [], clashes: [] }),
+      entry(3, '2024-01-01T22:02:00.000Z', 'repair.refused', {
+        id: '1648+1741', attempt: 1, rule: 'checks-or-gate', file: '', detail: 'The quality gate failed.',
+      }),
+      ...refusals.map((item, index) =>
+        entry(4 + index, '2024-01-01T22:03:00.000Z', 'repair.refused', {
+          id: '1648+1741', attempt: 2, ...item,
+        }),
+      ),
+      entry(8, '2024-01-01T22:04:00.000Z', 'repair.done', {
+        id: '1648+1741',
+        outcome: 'needs-person',
+        reason: 'both repair attempts were refused',
+        proof: { branch: 'first-train/pair-abc123def456' },
+        attempts: [],
+        files: [],
+      }),
+      entry(9, '2024-01-01T22:05:00.000Z', 'round.done', {
+        outcome: 'not-ready',
+        dropped: [],
+        repaired: [],
+        left: 0,
+        needsPerson: [{ id: '1648+1741', kind: 'lists', reason: 'both repair attempts were refused' }],
+      }),
+    ];
+    const facts = readFacts(entries, { queue: 'owner/repo', repo: 'owner/repo' });
+    expect(facts.refused).toHaveLength(2);
+    expect(facts.refused[1]?.rule).toBe('markers');
+    const md = renderMarkdown(facts, { headline: 'Report', text: 'Text.' });
+    const wrong = 'Repair of 1648 and 1741, attempt 2, was refused: it left conflict markers in packages/to-json-schema/README.md.';
+    expect(md.split(wrong).length - 1).toBe(1);
+    expect(md).not.toContain('it changed nothing');
+    expect(facts.decisions[0]?.reason).toBe(
+      'Both repairs were refused. It left conflict markers in packages/to-json-schema/README.md.',
+    );
+    expect(md).toContain('Both repairs were refused. It left conflict markers in packages/to-json-schema/README.md.');
+  });
+
+  it('does not link to queue pull requests on a fork but keeps fork links', () => {
+    const entries: Entry[] = [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', {
+        config: { queue: 'open-circle/valibot', repo: 'rajkaria/valibot' },
+      }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', {
+        open: 1,
+        read: 1,
+        ready: [{ number: 1648, title: 'Picklist keys', author: 'a' }],
+        clashes: [],
+      }),
+      entry(3, '2024-01-01T22:02:00.000Z', 'repair.done', {
+        id: '1648+1741',
+        outcome: 'repaired',
+        how: 'tirion',
+        files: ['a.ts'],
+        car: { id: '1648+1741', numbers: [1648, 1741], title: 'Repair' },
+        proof: { pull: 30, pullUrl: 'https://github.com/rajkaria/valibot/pull/30', branch: 'first-train/pair-abc123def456' },
+        attempts: [{ attempt: 1, outcome: 'accepted' }],
+        usd: 0.1,
+      }),
+      entry(4, '2024-01-01T22:03:00.000Z', 'train.done', {
+        outcome: 'ready',
+        branch: 'first-train/abc123def456',
+        sha: 'trainsha',
+        pull: 12,
+        pullUrl: 'https://github.com/rajkaria/valibot/pull/12',
+        ids: ['1648'],
+        cars: [{ id: '1648', numbers: [1648], title: 'Picklist keys' }],
+      }),
+    ];
+    const forkFacts = readFacts(entries, { queue: 'open-circle/valibot', repo: 'rajkaria/valibot' });
+    const forkHtml = renderHtml(forkFacts, { headline: 'Report', text: 'Text.' });
+    const forkMd = renderMarkdown(forkFacts, { headline: 'Report', text: 'Text.' });
+    expect(forkHtml).not.toContain('https://github.com/open-circle/valibot/pull/1648');
+    expect(forkHtml).not.toContain('https://github.com/open-circle/valibot/pull/1741');
+    expect(forkHtml).toContain('https://github.com/rajkaria/valibot/pull/30');
+    expect(forkHtml).toContain('https://github.com/rajkaria/valibot/pull/12');
+    expect(forkMd).not.toContain('https://github.com/open-circle/valibot/pull/');
+    const sameFacts = readFacts(entries, { queue: 'rajkaria/valibot', repo: 'rajkaria/valibot' });
+    const sameHtml = renderHtml(sameFacts, { headline: 'Report', text: 'Text.' });
+    expect(sameHtml).toContain('href="https://github.com/rajkaria/valibot/pull/1648"');
+    expect(sameHtml).toContain('href="https://github.com/rajkaria/valibot/pull/1741"');
   });
 
   it('names at most two corrections and counts the rest', () => {

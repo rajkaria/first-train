@@ -1,4 +1,4 @@
-import type { ClashFact, CorrectionLeftOut, CrossTableFact, DecisionFact, Facts } from './facts.js';
+import type { ClashFact, CorrectionLeftOut, CrossTableFact, DecisionFact, Facts, HiddenPairFact } from './facts.js';
 import { capWords, firstSentence, formatSeconds, formatUsd, formatWhen, gapText, plainSentence, plural } from './format.js';
 import { leftOutGroups, leftOutTotal, type LeftOutGroup } from './leftout.js';
 import { errorSentence, refusedSentence } from './rules.js';
@@ -50,6 +50,11 @@ export function nextStep(facts: Facts): NextStep {
   return { train: false, text, branch: '', pullUrl: '', pull: 0 };
 }
 
+function decisionReasonText(reason: string): string {
+  if (reason.startsWith('Both repairs were refused.')) return capWords(reason, 240);
+  return capWords(firstSentence(reason), 240);
+}
+
 export function decisionCards(facts: Facts): DecisionView[] {
   return facts.decisions.map((decision: DecisionFact) => ({
     a: decision.a,
@@ -57,7 +62,7 @@ export function decisionCards(facts: Facts): DecisionView[] {
     aTitle: decision.aTitle,
     bTitle: decision.bTitle,
     rival: decision.kind === 'same-fix' || decision.kind === 'opposite',
-    reason: capWords(firstSentence(decision.reason), 240),
+    reason: decisionReasonText(decision.reason),
     action: decision.action,
     cross: decision.cross,
   }));
@@ -69,8 +74,12 @@ export function repairedPairs(facts: Facts): Facts['repairs'] {
 
 export function clashSummary(facts: Facts): string {
   const pairs = facts.queue.clashPairs;
-  if (pairs === 0) return 'No pairs clash.';
-  return `${pairs} ${plural(pairs, 'pair clashes', 'pairs clash')}. ${facts.queue.clashingCars} of ${facts.queue.ready} ready ${plural(facts.queue.ready, 'pull request is', 'pull requests are')} in at least one.`;
+  const base = pairs === 0
+    ? 'No pairs clash.'
+    : `${pairs} ${plural(pairs, 'pair clashes', 'pairs clash')}. ${facts.queue.clashingCars} of ${facts.queue.ready} ready ${plural(facts.queue.ready, 'pull request is', 'pull requests are')} in at least one.`;
+  const hidden = facts.hiddenPairs.length;
+  if (hidden === 0) return base;
+  return `${base} ${hidden} ${plural(hidden, 'pair fails', 'pairs fail')} only when tested together.`;
 }
 
 export function clashFileText(files: readonly string[]): string {
@@ -82,6 +91,43 @@ export function clashFileText(files: readonly string[]): string {
 
 export function clashLine(clash: ClashFact): string {
   return `${clash.a} and ${clash.b}: ${clashFileText(clash.files)}`;
+}
+
+function shortTestName(failure: string): string {
+  const at = failure.lastIndexOf(' > ');
+  return (at === -1 ? failure : failure.slice(at + 3)).trim();
+}
+
+export function hiddenPairSentence(pair: HiddenPairFact): string {
+  const count = pair.failures.length;
+  const tests = count > 0 ? `${count} ${plural(count, 'test', 'tests')}` : 'tests';
+  const alone = pair.proven ? ' that pass for each one alone' : '';
+  return `${pair.a} and ${pair.b} merge without a conflict. Together they fail ${tests}${alone}.`;
+}
+
+export function hiddenTestsText(pair: HiddenPairFact): string {
+  const names = pair.failures.map(shortTestName).filter((name) => name !== '');
+  if (names.length === 0) return '';
+  const shown = names.slice(0, 5);
+  const rest = names.length - shown.length;
+  if (rest > 0) return `${shown.join(', ')} and ${rest} more`;
+  return joinWithAndLocal(shown);
+}
+
+function joinWithAndLocal(items: readonly string[]): string {
+  if (items.length === 0) return '';
+  if (items.length === 1) return items[0]!;
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+
+export function hiddenAction(facts: Facts, pair: HiddenPairFact): string {
+  const onTrain = new Set<number>();
+  if (facts.train !== null) {
+    for (const car of facts.train.cars) for (const number of car.numbers) onTrain.add(number);
+  }
+  const keptOnTrain = onTrain.has(Number(pair.kept));
+  return `${pair.dropped} was left out. ${pair.kept} is${keptOnTrain ? '' : ' not'} on the train.`;
 }
 
 export function proofLabel(url: string): string {
