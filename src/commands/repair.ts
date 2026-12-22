@@ -80,7 +80,9 @@ export async function runRepairCommand(args: readonly string[], io: RepairComman
     }
 
     io.stderr('Fetching the base branch and the two heads.\n');
-    if (ctx.config.syncBase) await ctx.github.syncFork(ctx.config.queue, ctx.config.base);
+    if (ctx.config.syncBase && ctx.config.repo !== ctx.config.queue) {
+      await ctx.github.syncFork(ctx.config.repo, ctx.config.base);
+    }
     const baseSha = await fetchBase(ctx.git, {
       repo: ctx.config.queue,
       base: ctx.config.base,

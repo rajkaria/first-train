@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { readFileSync } from 'node:fs';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { readFileSync, realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { runScanCommand, USAGE, UsageError } from './commands/scan.js';
 import { runInitCommand } from './commands/init.js';
@@ -63,7 +63,16 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
   }
 }
 
-const direct = process.argv[1] !== undefined && pathToFileURL(process.argv[1]).href === import.meta.url;
+function isDirect(argv1: string | undefined): boolean {
+  if (argv1 === undefined) return false;
+  try {
+    return realpathSync(argv1) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+const direct = isDirect(process.argv[1]);
 if (direct) {
   void runCli(process.argv.slice(2), {
     stdout: (text) => process.stdout.write(text),

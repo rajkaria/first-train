@@ -66,7 +66,7 @@ export function createGitHub(options: CreateGitHubOptions): GitHub {
       const url = `${apiUrl}/repos/${repo}/branches/${encodeURIComponent(branch)}`;
       const response = await request('GET', url, { canRetry: true });
       if (response.status === 404) return null;
-      await ensureOk(response);
+      await ensureOk(response, 'GET', url);
       const data = (await response.json()) as Record<string, any>;
       return (data.commit?.sha as string | null) ?? null;
     },
@@ -83,19 +83,21 @@ export function createGitHub(options: CreateGitHubOptions): GitHub {
 
     async createPull(repo: string, pull: { head: string; base: string; title: string; body: string }) {
       assertRepo(repo);
-      const response = await request('POST', `${apiUrl}/repos/${repo}/pulls`, {
+      const url = `${apiUrl}/repos/${repo}/pulls`;
+      const response = await request('POST', url, {
         body: { head: pull.head, base: pull.base, title: pull.title, body: pull.body },
         canRetry: false,
       });
-      await ensureOk(response);
+      await ensureOk(response, 'POST', url);
       const data = (await response.json()) as Record<string, any>;
       return mapOpenPull(data);
     },
 
     async closePull(repo: string, number: number) {
       assertRepo(repo);
-      const response = await request('PATCH', `${apiUrl}/repos/${repo}/pulls/${number}`, { body: { state: 'closed' }, canRetry: false });
-      await ensureOk(response);
+      const url = `${apiUrl}/repos/${repo}/pulls/${number}`;
+      const response = await request('PATCH', url, { body: { state: 'closed' }, canRetry: false });
+      await ensureOk(response, 'PATCH', url);
     },
 
     async updatePull(repo: string, number: number, pull: { title?: string; body?: string }) {
@@ -103,14 +105,16 @@ export function createGitHub(options: CreateGitHubOptions): GitHub {
       const body: Record<string, string> = {};
       if (pull.title !== undefined) body.title = pull.title;
       if (pull.body !== undefined) body.body = pull.body;
-      const response = await request('PATCH', `${apiUrl}/repos/${repo}/pulls/${number}`, { body, canRetry: false });
-      await ensureOk(response);
+      const url = `${apiUrl}/repos/${repo}/pulls/${number}`;
+      const response = await request('PATCH', url, { body, canRetry: false });
+      await ensureOk(response, 'PATCH', url);
     },
 
     async updatePullBody(repo: string, number: number, body: string) {
       assertRepo(repo);
-      const response = await request('PATCH', `${apiUrl}/repos/${repo}/pulls/${number}`, { body: { body }, canRetry: false });
-      await ensureOk(response);
+      const url = `${apiUrl}/repos/${repo}/pulls/${number}`;
+      const response = await request('PATCH', url, { body: { body }, canRetry: false });
+      await ensureOk(response, 'PATCH', url);
     },
 
     async checkRuns(repo: string, sha: string) {
@@ -123,7 +127,7 @@ export function createGitHub(options: CreateGitHubOptions): GitHub {
       assertRepo(repo);
       const url = `${apiUrl}/repos/${repo}/actions/workflows/${encodeURIComponent(workflowFile)}/dispatches`;
       const response = await request('POST', url, { body: { ref, inputs }, canRetry: false });
-      await ensureOk(response);
+      await ensureOk(response, 'POST', url);
     },
 
     async workflowRuns(repo: string, workflowFile: string, options: { limit?: number } = {}) {
@@ -132,7 +136,7 @@ export function createGitHub(options: CreateGitHubOptions): GitHub {
       let url: string | null = `${apiUrl}/repos/${repo}/actions/workflows/${encodeURIComponent(workflowFile)}/runs`;
       while (url) {
         const response = await request('GET', url, { canRetry: true });
-        await ensureOk(response);
+        await ensureOk(response, 'GET', url);
         const data = (await response.json()) as Record<string, any>;
         const list = Array.isArray(data.workflow_runs) ? data.workflow_runs : [];
         for (const item of list) {
@@ -153,7 +157,7 @@ export function createGitHub(options: CreateGitHubOptions): GitHub {
       let url: string | null = base;
       while (url) {
         const response = await request('GET', url, { canRetry: true });
-        await ensureOk(response);
+        await ensureOk(response, 'GET', url);
         const data = (await response.json()) as Record<string, any>;
         const list = Array.isArray(data.workflow_runs) ? data.workflow_runs : [];
         for (const item of list) {
@@ -177,18 +181,20 @@ export function createGitHub(options: CreateGitHubOptions): GitHub {
 
     async jobLog(repo: string, jobId: number) {
       assertRepo(repo);
-      const response = await request('GET', `${apiUrl}/repos/${repo}/actions/jobs/${jobId}/logs`, { canRetry: true });
-      await ensureOk(response);
+      const url = `${apiUrl}/repos/${repo}/actions/jobs/${jobId}/logs`;
+      const response = await request('GET', url, { canRetry: true });
+      await ensureOk(response, 'GET', url);
       return response.text();
     },
 
     async syncFork(repo: string, branch: string) {
       assertRepo(repo);
-      const response = await request('POST', `${apiUrl}/repos/${repo}/merge-upstream`, {
+      const url = `${apiUrl}/repos/${repo}/merge-upstream`;
+      const response = await request('POST', url, {
         body: { branch },
         canRetry: false,
       });
-      await ensureOk(response);
+      await ensureOk(response, 'POST', url);
     },
 
     async artifacts(repo: string, runId: number) {
@@ -204,7 +210,7 @@ export function createGitHub(options: CreateGitHubOptions): GitHub {
       assertRepo(repo);
       const url = `${apiUrl}/repos/${repo}/actions/artifacts/${artifactId}/zip`;
       const response = await request('GET', url, { canRetry: true });
-      await ensureOk(response);
+      await ensureOk(response, 'GET', url);
       const reader = response.body?.getReader();
       if (!reader) return new Uint8Array(0);
       const chunks: Uint8Array[] = [];

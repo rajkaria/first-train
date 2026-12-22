@@ -46,8 +46,8 @@ export async function scan(options: ScanOptions): Promise<ScanResult> {
   const mirror = await openMirror(options.cloneUrl ?? `https://github.com/${repo}.git`, mirrorDir(repo, options.cacheDir));
 
   onStep('Fetching the base branch');
-  if (options.syncBase === true) {
-    await github.syncFork(repo, base);
+  if (options.syncBase === true && options.baseRepo !== undefined && options.baseRepo !== repo) {
+    await github.syncFork(options.baseRepo, base);
   }
   const baseSha = await fetchBase(mirror, {
     repo,

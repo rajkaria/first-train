@@ -110,6 +110,25 @@ describe('scan', () => {
     await source.write('a.txt', 'a\n');
     await source.commitAll('base');
     await source.repo.git(['update-ref', 'refs/pull/1/head', await source.sha('main')]);
+    const fake = createFakeGitHub({ writable: ['owner/fork'] });
+    fake.state.pulls = [pull(1)];
+    await scan({
+      repo: 'owner/queue',
+      github: fake.github,
+      cacheDir: cache,
+      cloneUrl: source.dir,
+      baseRepo: 'owner/fork',
+      baseCloneUrl: source.dir,
+      syncBase: true,
+    });
+    expect(fake.calls.some((call) => call.method === 'syncFork' && call.args[0] === 'owner/fork')).toBe(true);
+  });
+
+  it('does not sync when repo and queue are the same', async () => {
+    const { source, cache } = await setup();
+    await source.write('a.txt', 'a\n');
+    await source.commitAll('base');
+    await source.repo.git(['update-ref', 'refs/pull/1/head', await source.sha('main')]);
     const fake = createFakeGitHub();
     fake.state.pulls = [pull(1)];
     await scan({
@@ -120,7 +139,7 @@ describe('scan', () => {
       baseRepo: 'owner/repo',
       syncBase: true,
     });
-    expect(fake.calls.some((call) => call.method === 'syncFork')).toBe(true);
+    expect(fake.calls.some((call) => call.method === 'syncFork')).toBe(false);
   });
 
   it('says none clash when the queue is clean', async () => {

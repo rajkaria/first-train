@@ -94,7 +94,7 @@ async function setup(): Promise<Setup> {
   await src.write('a.txt', 'a\n');
   const sha = await src.commitAll('base');
   const bare = await bareRepo();
-  const fake = createFakeGitHub();
+  const fake = createFakeGitHub({ writable: ['o/r'] });
   const github = withBranches(fake.github, bare.repo);
   const counting = countingGit(src.repo);
   const { file, ledger } = await newLedger('run-one');
@@ -213,6 +213,14 @@ describe('publishBranch', () => {
       error = err as Error & { retryable?: boolean };
     }
     expect(error?.retryable).toBe(true);
+  });
+
+  it('refuses a pushUrl for another repository', async () => {
+    const { deps, pushes, sha } = await setup();
+    await expect(
+      publishBranch({ ...deps, pushUrl: 'https://github.com/other/repo.git' }, { branch: BRANCH, sha }),
+    ).rejects.toThrow('First Train may only write to o/r, not other/repo.');
+    expect(pushes).toHaveLength(0);
   });
 
   it('does not mark a plain rejection as retryable', async () => {

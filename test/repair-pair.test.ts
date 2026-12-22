@@ -293,7 +293,7 @@ async function buildContext(
   ledgers.push(() => ledger.close());
 
   const pushed = { sha: '' };
-  const fake = createFakeGitHub();
+  const fake = createFakeGitHub({ writable: ['owner/repo'] });
   const github = passingChecks(fake.github);
 
   let gateTime = 0;

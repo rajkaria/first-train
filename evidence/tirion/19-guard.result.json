@@ -1,0 +1,16 @@
+{
+  "task": "19-guard",
+  "model": "deepseek-flash",
+  "exit": 0,
+  "startedAt": "2026-12-22T12:15:08.434Z",
+  "seconds": 238,
+  "usd": 0.038578,
+  "inputTokens": 2595911,
+  "outputTokens": 31609,
+  "tools": {
+    "calls": 59,
+    "successes": 56,
+    "errors": 3,
+    "denials": 0
+  }
+}

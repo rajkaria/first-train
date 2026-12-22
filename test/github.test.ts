@@ -266,6 +266,25 @@ describe('createGitHub', () => {
     expect((caught as GitHubError).retryable).toBe(true);
   });
 
+  it('keeps the method, path and GitHub message on a 403', async () => {
+    const token = 'secret-token-abc';
+    const fetch: MockFetch = async () =>
+      new Response(JSON.stringify({ message: 'Resource not accessible by integration' }), { status: 403 });
+    const github = createGitHub({ token, fetch });
+    let caught: unknown;
+    try {
+      await github.updatePull('a/b', 7, { title: 't' });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(GitHubError);
+    const message = (caught as Error).message;
+    expect(message).toContain('PATCH');
+    expect(message).toContain('/repos/a/b/pulls/7');
+    expect(message).toContain('Resource not accessible by integration');
+    expect(message).not.toContain(token);
+  });
+
   it('never puts the token in an error message', async () => {
     const token = 'secret-token-abc';
     const fetch: MockFetch = async () => new Response(JSON.stringify({ message: `failed with ${token}` }), { status: 500 });
@@ -315,14 +334,14 @@ describe('createGitHub', () => {
 
 describe('createFakeGitHub', () => {
   it('records calls and mutates state', async () => {
-    const { github, calls } = createFakeGitHub();
+    const { github, calls } = createFakeGitHub({ writable: ['a/b'] });
     const pull = await github.createPull('a/b', { head: 'feat', base: 'main', title: 't', body: 'b' });
     expect(await github.findPull('a/b', 'feat', 'main')).toEqual(pull);
     expect(calls.map((call) => call.method)).toEqual(['createPull', 'findPull']);
   });
 
   it('dispatchWorkflow queues a run and finishRun completes it', async () => {
-    const { github, state } = createFakeGitHub();
+    const { github, state } = createFakeGitHub({ writable: ['a/b'] });
     await github.dispatchWorkflow('a/b', 'ci.yml', 'main', { title: 'night build' });
     const runs = await github.workflowRuns('a/b', 'ci.yml');
     expect(runs).toHaveLength(1);
@@ -350,7 +369,7 @@ describe('createFakeGitHub', () => {
   });
 
   it('updates a pull request title in the fake', async () => {
-    const { github, state } = createFakeGitHub();
+    const { github, state } = createFakeGitHub({ writable: ['a/b'] });
     state.shas['a/b:feat'] = 'sha';
     const created = await github.createPull('a/b', { head: 'feat', base: 'main', title: 'old', body: 'body' });
     await github.updatePull('a/b', created.number, { title: 'new' });
@@ -366,16 +385,26 @@ describe('createFakeGitHub', () => {
   });
 
   it('failNext before changes nothing', async () => {
-    const { github, state, failNext } = createFakeGitHub();
+    const { github, state, failNext } = createFakeGitHub({ writable: ['a/b'] });
     failNext('createPull', new Error('nope'), 'before');
     await expect(github.createPull('a/b', { head: 'f', base: 'main', title: 't', body: 'b' })).rejects.toThrow('nope');
     expect(state.owned).toHaveLength(0);
   });
 
   it('failNext after still changes state', async () => {
-    const { github, state, failNext } = createFakeGitHub();
+    const { github, state, failNext } = createFakeGitHub({ writable: ['a/b'] });
     failNext('createPull', new Error('late'), 'after');
     await expect(github.createPull('a/b', { head: 'f', base: 'main', title: 't', body: 'b' })).rejects.toThrow('late');
     expect(state.owned).toHaveLength(1);
+  });
+
+  it('refuses writes to a repository that is not writable', async () => {
+    const { github, state, calls } = createFakeGitHub({ writable: ['a/b'] });
+    await expect(
+      github.createPull('c/d', { head: 'f', base: 'main', title: 't', body: 'b' }),
+    ).rejects.toThrow('First Train may only write to a/b, not c/d.');
+    expect(state.owned).toHaveLength(0);
+    expect(calls).toHaveLength(0);
+    expect(await github.repoInfo('c/d')).toEqual({ defaultBranch: 'main', private: false });
   });
 });

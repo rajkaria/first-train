@@ -168,7 +168,7 @@ async function makeHarness(t: TestRepo, options: HarnessOptions = {}): Promise<H
   const bareRepo = openRepo(bareDir);
   await bareRepo.git(['init', '--bare', '--quiet']);
 
-  const fake = createFakeGitHub();
+  const fake = createFakeGitHub({ writable: [REPO] });
   let currentLedger: Ledger = openLedger(ledgerFile, 'run-1');
   const treeRuns = new Map<string, number>();
   const pushes: { branch: string; sha: string }[] = [];

@@ -37,4 +37,22 @@ describe('openContext', () => {
       await ctx.close();
     }
   });
+
+  it('returns a client guarded to write only to config.repo', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'first-train-context-'));
+    cleanups.push(() => rm(root, { recursive: true, force: true }));
+    const configFile = join(root, 'first-train.config.json');
+    await writeFile(configFile, JSON.stringify({ repo: 'acme/app', checks: [{ name: 'unit', run: 'npm test' }] }));
+    process.env.FIRST_TRAIN_GITHUB_TOKEN = 'tok';
+    process.env.FIRST_TRAIN_CACHE = join(root, 'cache');
+
+    const ctx = await openContext({ configFile, runId: 'run-one', runsDir: join(root, 'runs') });
+    try {
+      await expect(
+        ctx.github.createPull('other/repo', { head: 'feat', base: 'main', title: 't', body: 'b' }),
+      ).rejects.toThrow('First Train may only write to acme/app, not other/repo.');
+    } finally {
+      await ctx.close();
+    }
+  });
 });

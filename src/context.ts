@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { loadConfig, type Config } from './config.js';
 import { createGitHub } from './github/http.js';
+import { onlyWriteTo } from './github/guard.js';
 import type { GitHub } from './github/client.js';
 import { findToken } from './github/token.js';
 import { openMirror, type Repo } from './git/repo.js';
@@ -64,7 +65,7 @@ export async function openContext(options: ContextOptions = {}): Promise<Context
   if (!token) {
     throw new Error('No GitHub token found. Run gh auth login, or set GITHUB_TOKEN.');
   }
-  const github = createGitHub({ token });
+  const github = onlyWriteTo(createGitHub({ token }), config.repo);
   const runId = options.runId ?? defaultRunId(new Date());
   const runsDir = options.runsDir ?? 'runs';
   const runDir = resolve(runsDir, runId);

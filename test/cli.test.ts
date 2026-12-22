@@ -1,3 +1,8 @@
+import { execFile } from 'node:child_process';
+import { mkdtemp, rm, symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { runCli } from '../src/cli.js';
 import { parseRepo } from '../src/commands/scan.js';
@@ -58,6 +63,39 @@ describe('runCli', () => {
     expect(message).toContain('gh auth login');
     expect(message).toContain('GITHUB_TOKEN');
   });
+
+  it('runs through a symbolic link', async () => {
+    const root = fileURLToPath(new URL('..', import.meta.url));
+    const dir = await mkdtemp(join(tmpdir(), 'first-train-cli-'));
+    try {
+      const out = join(dir, 'dist');
+      await symlink(join(root, 'node_modules'), join(dir, 'node_modules'));
+      const tsc = join(root, 'node_modules', 'typescript', 'lib', 'tsc.js');
+      await new Promise<void>((resolve, reject) => {
+        execFile(
+          process.execPath,
+          [tsc, '-p', join(root, 'tsconfig.build.json'), '--outDir', out],
+          { cwd: root },
+          (err, _stdout, stderr) => {
+            if (err) reject(new Error(stderr || String(err)));
+            else resolve();
+          },
+        );
+      });
+      const link = join(dir, 'first-train');
+      await symlink(join(out, 'cli.js'), link);
+      const result = await new Promise<{ code: number; stdout: string }>((resolve) => {
+        execFile(process.execPath, [link, '--help'], (err, stdout) => {
+          const code = err ? (typeof err.code === 'number' ? err.code : 1) : 0;
+          resolve({ code, stdout });
+        });
+      });
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain('Usage');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 
   it('prints help and version', async () => {
     const help = io();

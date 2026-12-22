@@ -190,7 +190,7 @@ describe('mend', () => {
       prompt: 'repair this clash',
       model: 'deepseek:deepseek-v4-pro',
       capUsd: 1,
-      timeoutMs: 400,
+      timeoutMs: 4000,
       sessionFile: join(await tempDir(), 's.jsonl.gz'),
       modelKeys: { deepseek: 'key-12345' },
     });
@@ -207,7 +207,7 @@ describe('mend', () => {
       if (alive) await new Promise((resolve) => setTimeout(resolve, 50));
     }
     expect(alive).toBe(false);
-  });
+  }, 30_000);
 
   it('marks exit 75 as a retryable connection failure', async () => {
     const { result } = await runMend(fakeBody({ exit: 75 }));

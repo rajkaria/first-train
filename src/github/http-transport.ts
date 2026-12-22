@@ -21,7 +21,7 @@ export interface Transport {
   withoutToken(text: string): string;
   request(method: string, url: string, opts?: { body?: unknown; canRetry?: boolean }): Promise<Response>;
   getJson(url: string): Promise<unknown>;
-  ensureOk(response: Response): Promise<void>;
+  ensureOk(response: Response, method: string, url: string): Promise<void>;
   graphql(query: string, variables: Record<string, unknown>): Promise<Record<string, any>>;
   allPaged(url: string): Promise<unknown[]>;
   nextPageUrl(response: Response): string | null;
@@ -149,14 +149,21 @@ export function createTransport(options: CreateGitHubOptions): Transport {
     return `GitHub answered ${status}`;
   }
 
-  async function ensureOk(response: Response): Promise<void> {
+  async function ensureOk(response: Response, method: string, url: string): Promise<void> {
     if (response.ok) return;
     const status = response.status;
+    let path = url;
+    try {
+      path = new URL(url).pathname;
+    } catch {
+      path = url;
+    }
     let message: string;
     if (status === 401) {
       message = 'GitHub rejected the token. Set FIRST_TRAIN_GITHUB_TOKEN to a token with the right permissions, or run gh auth login.';
     } else if (status === 403) {
-      message = 'GitHub forbade the request. Check the token permissions, or run gh auth login.';
+      const detail = await safeErrorMessage(response, status);
+      message = `GitHub forbade ${withoutToken(method)} ${withoutToken(path)}: ${detail}. Check the token permissions, or run gh auth login.`;
     } else {
       message = await safeErrorMessage(response, status);
     }
@@ -165,7 +172,7 @@ export function createTransport(options: CreateGitHubOptions): Transport {
 
   async function getJson(url: string): Promise<unknown> {
     const response = await request('GET', url, { canRetry: true });
-    await ensureOk(response);
+    await ensureOk(response, 'GET', url);
     return response.json();
   }
 
@@ -198,7 +205,7 @@ export function createTransport(options: CreateGitHubOptions): Transport {
     let next: string | null = url;
     while (next) {
       const response = await request('GET', next, { canRetry: true });
-      await ensureOk(response);
+      await ensureOk(response, 'GET', next);
       const data = (await response.json()) as unknown;
       const list = extractList(data);
       items.push(...list);
@@ -210,7 +217,7 @@ export function createTransport(options: CreateGitHubOptions): Transport {
   async function graphql(query: string, variables: Record<string, unknown>): Promise<Record<string, any>> {
     for (let attempt = 0; ; attempt += 1) {
       const response = await request('POST', `${apiUrl}/graphql`, { body: { query, variables }, canRetry: true });
-      await ensureOk(response);
+      await ensureOk(response, 'POST', `${apiUrl}/graphql`);
       const data = (await response.json()) as { data?: Record<string, any>; errors?: unknown[] };
       if (data.errors && data.errors.length > 0) {
         const first = data.errors[0];

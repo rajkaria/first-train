@@ -58,7 +58,7 @@ describe('runRepairCommand', () => {
       },
     });
 
-    const fake = createFakeGitHub();
+    const fake = createFakeGitHub({ writable: ['acme/base'] });
     fake.state.pulls = [pull(150, { title: 'Add A' }), pull(205, { title: 'Add B' })];
     const config: Config = {
       repo: 'acme/base',
@@ -111,7 +111,7 @@ describe('runRepairCommand', () => {
     expect(originalFetches.some((args) => args.includes('https://github.com/acme/base.git'))).toBe(true);
     expect(fake.calls.map((call) => call.method)).not.toContain('openPullRequests');
     expect(fake.calls.filter((call) => call.method === 'pullRequest').map((call) => call.args[1])).toEqual([150, 205]);
-    expect(fake.calls.some((call) => call.method === 'syncFork' && call.args[0] === 'acme/queue' && call.args[1] === 'develop')).toBe(true);
+    expect(fake.calls.some((call) => call.method === 'syncFork' && call.args[0] === 'acme/base' && call.args[1] === 'develop')).toBe(true);
     expect(err.join('')).toContain('Fetching');
   });
 });

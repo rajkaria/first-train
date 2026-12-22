@@ -1,5 +1,6 @@
 import type { CheckRun, GitHub, OpenPull, WorkflowJob, WorkflowRun } from './client.js';
 import type { PullRequest } from '../types.js';
+import { isReadMethod, writeRefusal } from './guard.js';
 
 export interface FakeCall {
   method: string;
@@ -24,6 +25,7 @@ export interface AddRunOptions {
 }
 
 export interface FakeState {
+  writable: string[];
   repos: Record<string, { defaultBranch: string; private: boolean }>;
   shas: Record<string, string | null>;
   pulls: PullRequest[];
@@ -48,8 +50,20 @@ export interface FakeGitHub {
   failNext(method: string, error: Error, when: 'before' | 'after'): void;
 }
 
-export function createFakeGitHub(seed?: number): FakeGitHub {
-  let nextId = seed ?? 1;
+export interface FakeGitHubOptions {
+  seed?: number;
+  writable?: readonly string[];
+}
+
+export function createFakeGitHub(
+  seedOrOptions?: number | FakeGitHubOptions,
+  writableArg?: readonly string[],
+): FakeGitHub {
+  const options: FakeGitHubOptions =
+    typeof seedOrOptions === 'number'
+      ? { seed: seedOrOptions, ...(writableArg === undefined ? {} : { writable: writableArg }) }
+      : { ...(seedOrOptions ?? {}), ...(writableArg === undefined ? {} : { writable: writableArg }) };
+  let nextId = options.seed ?? 1;
   const id = (): number => {
     const value = nextId;
     nextId += 1;
@@ -57,6 +71,7 @@ export function createFakeGitHub(seed?: number): FakeGitHub {
   };
 
   const state: FakeState = {
+    writable: [...(options.writable ?? [])],
     repos: {},
     shas: {},
     pulls: [],
@@ -128,6 +143,13 @@ export function createFakeGitHub(seed?: number): FakeGitHub {
 
   function wrap<T extends unknown[], R>(method: string, fn: (...args: T) => Promise<R>): (...args: T) => Promise<R> {
     return async (...args: T) => {
+      if (!isReadMethod(method)) {
+        const repo = typeof args[0] === 'string' ? args[0] : '';
+        const allowed = state.writable.some((item) => item.toLowerCase() === repo.toLowerCase());
+        if (!allowed) {
+          throw new Error(writeRefusal(state.writable.length === 0 ? '(none)' : state.writable.join(', '), repo));
+        }
+      }
       calls.push({ method, args });
       const before = takeFailure(method, 'before');
       if (before) throw before;
