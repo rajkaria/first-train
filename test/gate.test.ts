@@ -1,5 +1,6 @@
+import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
-import { gateIssues, readGate, waitForGate, type GateDeps } from '../src/sonar/gate.js';
+import { gateDuplications, gateIssues, readGate, waitForGate, type GateDeps } from '../src/sonar/gate.js';
 
 interface Call {
   url: string;
@@ -247,5 +248,55 @@ describe('gateIssues', () => {
     const error = await gateIssues(deps(fetch), { pullRequest: 7 }).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).not.toContain('secret-token');
+  });
+});
+
+describe('gateDuplications', () => {
+  it('reads new-code measures from periods and asks for the copies first', async () => {
+    const fixture = await readFile(new URL('./fixtures/sonar-component-tree.json', import.meta.url), 'utf8');
+    const { fetch, calls } = makeFetch(() => new Response(fixture, { status: 200 }));
+    const issues = await gateDuplications(deps(fetch), { pullRequest: 10 });
+
+    expect(issues).toHaveLength(12);
+    expect(issues[0]).toMatchObject({
+      file: 'library/src/actions/rfcDateTime/rfcDateTime.test.ts',
+      severity: 'DUPLICATION',
+      duplicatedLines: 221,
+      newLines: 279,
+    });
+    expect(issues[0]?.message).toContain('221');
+    expect(issues.some((issue) => issue.duplicatedLines === 0)).toBe(false);
+    const url = calls[0]?.url ?? '';
+    expect(url).toContain('metricKeys=new_duplicated_lines,new_lines');
+    expect(url).toContain('qualifiers=FIL');
+    expect(url).toContain('ps=500');
+    expect(url).toContain('s=metricPeriod');
+    expect(url).toContain('metricSort=new_duplicated_lines');
+    expect(url).toContain('metricPeriodSort=1');
+    expect(url).toContain('asc=false');
+  });
+
+  it('also reads the period value shape', async () => {
+    const { fetch } = makeFetch(() =>
+      new Response(
+        JSON.stringify({
+          components: [
+            {
+              key: 'acme_app:src/a.ts',
+              path: 'src/a.ts',
+              measures: [
+                { metric: 'new_duplicated_lines', period: { index: 1, value: '4' } },
+                { metric: 'new_lines', period: { index: 1, value: '10' } },
+              ],
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+    const issues = await gateDuplications(deps(fetch), { pullRequest: 7 });
+    expect(issues).toEqual([
+      expect.objectContaining({ file: 'src/a.ts', duplicatedLines: 4, newLines: 10 }),
+    ]);
   });
 });

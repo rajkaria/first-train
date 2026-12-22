@@ -244,4 +244,63 @@ describe('inspectRepair acceptance', () => {
     expect(result.findings).toEqual([]);
     expect(result.kept).toEqual({ a: 1, b: 1 });
   });
+
+  it('keeps table lines when spaces, pipes and dashes change width', async () => {
+    const t = await repo();
+    const base = '| Name | Value |\n| --- | --- |\n| A | 1 |\n';
+    const a = `${base}| Long Name | 2 |\n`;
+    const after = '|    Name    |   Value  |\n| ---------- | -------- |\n|    A       |    1     |\n|  Long Name |    2     |\n';
+    const result = await inspectRepair(
+      t.repo,
+      makeInput({
+        base: { 'f.txt': base },
+        a: { 'f.txt': a },
+        b: { 'f.txt': base },
+        changed: [{ path: 'f.txt', text: after }],
+      }),
+    );
+    expect(result.ok).toBe(true);
+    expect(result.kept).toEqual({ a: 1, b: 1 });
+  });
+
+  it('keeps a side line that the result holds at least 80 percent of and every added word', async () => {
+    const t = await repo();
+    const base = 'alpha beta gamma delta epsilon\n';
+    const a = 'alpha beta gamma delta zeta\n';
+    const after = 'alpha beta gamma zeta epsilon\n';
+    const result = await inspectRepair(
+      t.repo,
+      makeInput({
+        base: { 'f.txt': base },
+        a: { 'f.txt': a },
+        b: { 'f.txt': base },
+        changed: [{ path: 'f.txt', text: after }],
+      }),
+    );
+    expect(result.ok).toBe(true);
+    expect(result.kept).toEqual({ a: 1, b: 1 });
+  });
+
+  it('names the file and quotes up to three missing lines in the detail', async () => {
+    const t = await repo();
+    const base = 'header\n';
+    const a = 'header\nadded one\nadded two\nadded three\nadded four\n';
+    const result = await inspectRepair(
+      t.repo,
+      makeInput({
+        base: { 'f.txt': base },
+        a: { 'f.txt': a },
+        b: { 'f.txt': base },
+        changed: [{ path: 'f.txt', text: 'header\n' }],
+      }),
+    );
+    expect(result.ok).toBe(false);
+    const finding = result.findings.find((item) => item.rule === 'one-side-dropped');
+    expect(finding?.file).toBe('f.txt');
+    expect(finding?.detail).toContain('missing in f.txt');
+    expect(finding?.detail).toContain('"added one"');
+    expect(finding?.detail).toContain('"added two"');
+    expect(finding?.detail).toContain('"added three"');
+    expect(finding?.detail).not.toContain('"added four"');
+  });
 });

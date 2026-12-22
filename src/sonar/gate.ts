@@ -31,6 +31,8 @@ export interface GateIssue {
   message: string;
   file: string;
   line: number | null;
+  duplicatedLines?: number;
+  newLines?: number;
 }
 
 const MAX_RETRIES = 3;
@@ -382,33 +384,67 @@ export async function gateHotspots(deps: GateDeps, want: { pullRequest: number }
   return out;
 }
 
-export async function gateDuplications(deps: GateDeps, want: { pullRequest: number }): Promise<GateIssue[]> {
+function measureValue(measure: Record<string, unknown>): number {
+  let raw: unknown;
+  if (isObject(measure.period)) raw = measure.period.value;
+  if (raw === undefined && Array.isArray(measure.periods) && isObject(measure.periods[0])) {
+    raw = measure.periods[0].value;
+  }
+  const value = Number(textField(raw));
+  return Number.isFinite(value) ? value : 0;
+}
+
+function componentMeasures(component: Record<string, unknown>): Map<string, number> {
+  const out = new Map<string, number>();
+  if (!Array.isArray(component.measures)) return out;
+  for (const item of component.measures) {
+    if (!isObject(item) || typeof item.metric !== 'string') continue;
+    out.set(item.metric, measureValue(item));
+  }
+  return out;
+}
+
+async function duplicationFiles(deps: GateDeps, want: { pullRequest: number }): Promise<GateIssue[]> {
   const host = cleanHost(deps.host);
   const url =
     `${host}/api/measures/component_tree?component=${encodeURIComponent(deps.projectKey)}` +
-    `&pullRequest=${want.pullRequest}&metricKeys=new_duplicated_lines&qualifiers=FIL&ps=500`;
+    `&pullRequest=${want.pullRequest}` +
+    '&metricKeys=new_duplicated_lines,new_lines&qualifiers=FIL&ps=500' +
+    '&s=metricPeriod&metricSort=new_duplicated_lines&metricPeriodSort=1&asc=false';
   const outcome = await getJson(deps, url, 0);
   if (!outcome.ok || !isObject(outcome.data) || !Array.isArray(outcome.data.components)) return [];
   const out: GateIssue[] = [];
   for (const component of outcome.data.components) {
-    if (!isObject(component) || !Array.isArray(component.measures)) continue;
-    const measure = component.measures.find(
-      (item) => isObject(item) && item.metric === 'new_duplicated_lines',
-    );
-    if (!isObject(measure)) continue;
-    const value = Number(measure.value);
-    if (!Number.isFinite(value) || value <= 0) continue;
+    if (!isObject(component)) continue;
+    const measures = componentMeasures(component);
+    const duplicated = measures.get('new_duplicated_lines') ?? 0;
+    const newLines = measures.get('new_lines') ?? 0;
+    if (duplicated <= 0 && newLines <= 0) continue;
     const key = typeof component.key === 'string' ? component.key : '';
     const file = typeof component.path === 'string' && component.path !== '' ? component.path : projectFile(deps.projectKey, key);
     out.push({
       rule: 'duplication',
       severity: 'DUPLICATION',
-      message: `${measure.value} new duplicated lines`,
+      message: `${duplicated} new duplicated lines`,
       file,
       line: null,
+      duplicatedLines: duplicated,
+      newLines,
     });
   }
   return out;
+}
+
+export async function gateDuplications(deps: GateDeps, want: { pullRequest: number }): Promise<GateIssue[]> {
+  const files = await duplicationFiles(deps, want);
+  return files.filter((issue) => (issue.duplicatedLines ?? 0) > 0);
+}
+
+export function duplicationLimit(failures: readonly GateFailure[]): number | null {
+  const failed = failures.find((failure) => failure.metric.includes('duplicated_lines_density'));
+  if (failed === undefined) return null;
+  const limit = Number(failed.limit);
+  return Number.isFinite(limit) ? limit : null;
 }
 
 function conditionWants(conditions: readonly GateCondition[], needle: string): boolean {
@@ -439,7 +475,7 @@ export async function gateBlameIssues(deps: GateDeps, want: { pullRequest: numbe
     issues.push(...(await gateHotspots(deps, want).catch(() => [] as GateIssue[])));
   }
   if (conditionWants(conditions, 'duplicat')) {
-    issues.push(...(await gateDuplications(deps, want).catch(() => [] as GateIssue[])));
+    issues.push(...(await duplicationFiles(deps, want).catch(() => [] as GateIssue[])));
   }
   return issues;
 }

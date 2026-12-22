@@ -271,6 +271,28 @@ describe('agents', () => {
     expect(bad.requests).toHaveLength(2);
   });
 
+  it('writes a plain sentence headline and refuses title case with counts in a row', async () => {
+    const good = queueRun([
+      { text: '{"headline":"59 pull requests can land now.","text":"The train is ready for the queue."}' },
+    ]);
+    const first = await makeDeps(good.run);
+    const announced = await announce(first.deps, { ready: 59, open: 148, onBoard: 0 });
+    expect(announced.from).toBe('agent');
+    expect(announced.headline).toBe('59 pull requests can land now.');
+    expect(good.requests[0]?.instructions).toContain('Good headline examples:');
+    expect(good.requests[0]?.instructions).toContain('Three pull requests can land now.');
+    expect(good.requests[0]?.instructions).toContain('One pull request can land now after the repair.');
+    expect(good.requests[0]?.instructions).toContain('Nothing can land yet because the checks did not finish.');
+
+    const badReply =
+      '{"headline":"Night Train Announces 59 Ready, 148 Open, and 0 on Board","text":"The night had a train."}';
+    const bad = queueRun([{ text: badReply }, { text: badReply }]);
+    const second = await makeDeps(bad.run);
+    const fallback = await announce(second.deps, { ready: 59, open: 148, onBoard: 0 });
+    expect(fallback.from).toBe('template');
+    expect(bad.requests).toHaveLength(2);
+  });
+
   it('refuses exclamation marks and links in the conductor text', async () => {
     const { run } = queueRun([
       { text: '{"headline":"All aboard","text":"All aboard!"}' },

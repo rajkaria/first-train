@@ -68,6 +68,158 @@ function lineCounts(text: string): Map<string, number> {
   return counts;
 }
 
+function normalizeLine(line: string): string {
+  return line
+    .trim()
+    .replace(/[ \t]+/g, ' ')
+    .replace(/-{3,}/g, '---')
+    .replace(/[ \t]*\|[ \t]*/g, '|')
+    .trim();
+}
+
+function nonEmptyLines(text: string): string[] {
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+}
+
+function normalizedCounts(text: string): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const raw of nonEmptyLines(text)) {
+    const line = normalizeLine(raw);
+    if (line === '') continue;
+    counts.set(line, (counts.get(line) ?? 0) + 1);
+  }
+  return counts;
+}
+
+function rawByNormalized(text: string): Map<string, string[]> {
+  const map = new Map<string, string[]>();
+  for (const raw of nonEmptyLines(text)) {
+    const line = normalizeLine(raw);
+    if (line === '') continue;
+    const list = map.get(line) ?? [];
+    list.push(raw);
+    map.set(line, list);
+  }
+  return map;
+}
+
+function wordCounts(line: string): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const word of line.match(/[\p{L}\p{N}_]+/gu) ?? []) {
+    counts.set(word, (counts.get(word) ?? 0) + 1);
+  }
+  return counts;
+}
+
+function sharedWords(first: Map<string, number>, second: Map<string, number>): number {
+  let count = 0;
+  for (const [word, times] of first) count += Math.min(times, second.get(word) ?? 0);
+  return count;
+}
+
+function closestBaseWords(side: Map<string, number>, baseLines: readonly string[]): Map<string, number> {
+  let best = new Map<string, number>();
+  let bestShared = 0;
+  for (const line of baseLines) {
+    const words = wordCounts(line);
+    const shared = sharedWords(side, words);
+    if (shared > bestShared) {
+      bestShared = shared;
+      best = words;
+    }
+  }
+  return best;
+}
+
+function hasAddedWords(
+  side: Map<string, number>,
+  base: Map<string, number>,
+  result: Map<string, number>,
+): boolean {
+  for (const [word, count] of side) {
+    const added = count - (base.get(word) ?? 0);
+    if (added > 0 && (result.get(word) ?? 0) < added) return false;
+  }
+  return true;
+}
+
+function holdsLine(afterLine: string, sideLine: string, baseWords: Map<string, number>): boolean {
+  const side = wordCounts(sideLine);
+  let total = 0;
+  for (const count of side.values()) total += count;
+  if (total === 0) return false;
+  const after = wordCounts(afterLine);
+  if (sharedWords(side, after) / total < 0.8) return false;
+  return hasAddedWords(side, baseWords, after);
+}
+
+function fuzzyKept(raw: string, baseLines: readonly string[], afterLines: readonly string[]): boolean {
+  const side = wordCounts(raw);
+  const base = closestBaseWords(side, baseLines);
+  return afterLines.some((line) => holdsLine(line, raw, base));
+}
+
+interface SideKept {
+  total: number;
+  kept: number;
+  missing: string[];
+}
+
+function sideKept(sideText: string, baseText: string, afterText: string): SideKept {
+  const baseCounts = normalizedCounts(baseText);
+  const afterCounts = normalizedCounts(afterText);
+  const sideCounts = normalizedCounts(sideText);
+  const rawMap = rawByNormalized(sideText);
+  const baseLines = nonEmptyLines(baseText);
+  const afterLines = nonEmptyLines(afterText);
+  const out: SideKept = { total: 0, kept: 0, missing: [] };
+  for (const [line, count] of sideCounts) {
+    const base = baseCounts.get(line) ?? 0;
+    const extra = count - base;
+    if (extra <= 0) continue;
+    out.total += extra;
+    const available = Math.max(0, (afterCounts.get(line) ?? 0) - base);
+    const exact = Math.min(extra, available);
+    out.kept += exact;
+    const raws = rawMap.get(line) ?? [line];
+    for (let index = exact; index < extra; index += 1) {
+      const raw = raws[index] ?? raws[raws.length - 1] ?? line;
+      if (fuzzyKept(raw, baseLines, afterLines)) out.kept += 1;
+      else out.missing.push(raw);
+    }
+  }
+  return out;
+}
+
+function missingFinding(
+  side: 'a' | 'b',
+  kept: number,
+  missing: ReadonlyMap<string, string[]>,
+  fallbackFile: string,
+): Finding {
+  const label = side.toUpperCase();
+  let chosenFile = fallbackFile;
+  let chosenLines: string[] = [];
+  for (const [path, lines] of missing) {
+    if (lines.length > chosenLines.length) {
+      chosenFile = path;
+      chosenLines = lines;
+    }
+  }
+  if (chosenLines.length === 0) {
+    return { rule: 'one-side-dropped', file: fallbackFile, detail: `${label} kept ${kept.toFixed(2)} of its added lines` };
+  }
+  const quoted = chosenLines.slice(0, 3).map((line) => `"${line.replace(/"/g, '\\"')}"`).join(', ');
+  return {
+    rule: 'one-side-dropped',
+    file: chosenFile,
+    detail: `${label} kept ${kept.toFixed(2)} of its added lines; missing in ${chosenFile}: ${quoted}`,
+  };
+}
+
 function countToken(text: string, token: string): number {
   let count = 0;
   let at = 0;
@@ -213,31 +365,24 @@ export async function inspectRepair(_repo: Repo, input: InspectInput): Promise<I
 
   const totals = { a: 0, b: 0 };
   const stills = { a: 0, b: 0 };
+  const missing = { a: new Map<string, string[]>(), b: new Map<string, string[]>() };
   for (const path of clashing) {
-    const afterCounts = lineCounts((await afterText(path)) ?? '');
-    const baseCounts = lineCounts((await input.sides.base(path)) ?? '');
+    const after = (await afterText(path)) ?? '';
+    const base = (await input.sides.base(path)) ?? '';
     for (const side of ['a', 'b'] as const) {
-      const sideCounts = lineCounts((await input.sides[side](path)) ?? '');
-      for (const [line, count] of sideCounts) {
-        const base = baseCounts.get(line) ?? 0;
-        const extra = count - base;
-        if (extra <= 0) continue;
-        totals[side] += extra;
-        const afterExtra = Math.max(0, (afterCounts.get(line) ?? 0) - base);
-        stills[side] += Math.min(extra, afterExtra);
-      }
+      const counted = sideKept((await input.sides[side](path)) ?? '', base, after);
+      totals[side] += counted.total;
+      stills[side] += counted.kept;
+      if (counted.missing.length > 0) missing[side].set(path, counted.missing);
     }
   }
   const kept = {
     a: totals.a === 0 ? 1 : stills.a / totals.a,
     b: totals.b === 0 ? 1 : stills.b / totals.b,
   };
-  if (kept.a < 0.5) {
-    add('one-side-dropped', clashing[0] ?? '', `A kept ${kept.a.toFixed(2)} of its added lines`);
-  }
-  if (kept.b < 0.5) {
-    add('one-side-dropped', clashing[0] ?? '', `B kept ${kept.b.toFixed(2)} of its added lines`);
-  }
+  const fallbackFile = clashing[0] ?? '';
+  if (kept.a < 0.5) findings.push(missingFinding('a', kept.a, missing.a, fallbackFile));
+  if (kept.b < 0.5) findings.push(missingFinding('b', kept.b, missing.b, fallbackFile));
 
   for (const [path, after] of changedMap) {
     const aLines = new Set(((await input.sides.a(path)) ?? '').split('\n').map((l) => l.trim()));

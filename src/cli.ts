@@ -29,14 +29,26 @@ function version(): string {
   }
 }
 
+function usageFor(command: string | undefined): string {
+  if (command === undefined) return USAGE;
+  const prefix = `first-train ${command} `;
+  const line = USAGE.split('\n').find((item) => item.trim().startsWith(prefix));
+  return line === undefined ? USAGE : line.trim();
+}
+
+function asksForHelp(command: string | undefined, rest: readonly string[]): boolean {
+  if (command === 'help' || command === '--help' || command === '-h') return true;
+  return rest.some((arg) => arg === '--help' || arg === '-h');
+}
+
 export async function runCli(argv: readonly string[], io: CliIo): Promise<number> {
   const [command, ...rest] = argv;
   try {
-    if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
-      if (command === undefined) {
-        io.stderr(`${USAGE}\n`);
-        return 2;
-      }
+    if (command === undefined) {
+      io.stderr(`${USAGE}\n`);
+      return 2;
+    }
+    if (asksForHelp(command, rest)) {
       io.stdout(`${USAGE}\n`);
       return 0;
     }
@@ -65,7 +77,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     throw new UsageError(`unknown command "${command}". Run first-train help.`);
   } catch (error) {
     if (error instanceof UsageError) {
-      io.stderr(`${error.message}\n${USAGE}\n`);
+      io.stderr(`${error.message}\n${usageFor(command)}\n`);
       return 2;
     }
     const debug = (io.env ?? process.env).FIRST_TRAIN_DEBUG;

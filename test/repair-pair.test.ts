@@ -217,7 +217,7 @@ function gateFetch(pushed: { sha: string }, wrongSha = false): typeof fetch {
 
 function failedGateFetch(
   pushed: { sha: string },
-  files: { path: string; value: number }[],
+  files: { path: string; duplicated: number; newLines: number }[],
 ): typeof fetch {
   return (async (input: string | URL | Request) => {
     const url = String(input);
@@ -260,7 +260,10 @@ function failedGateFetch(
           components: files.map((file) => ({
             key: `acme_app:${file.path}`,
             path: file.path,
-            measures: [{ metric: 'new_duplicated_lines', value: String(file.value) }],
+            measures: [
+              { metric: 'new_duplicated_lines', period: { index: 1, value: String(file.duplicated) } },
+              { metric: 'new_lines', period: { index: 1, value: String(file.newLines) } },
+            ],
           })),
         }),
         { status: 200 },
@@ -433,6 +436,8 @@ describe('repairPair', () => {
     expect(mender.calls()).toBe(2);
     expect(result.attempts).toHaveLength(2);
     expect(result.attempts[0]?.findings.some((finding) => finding.rule === 'lost-test-line')).toBe(true);
+    expect(mender.inputs[0]?.timeoutMs).toBe(10 * 60 * 1000);
+    expect(mender.inputs[1]?.timeoutMs).toBe(8 * 60 * 1000);
   });
 
   it('goes to a person with the findings when both attempts are refused', async () => {
@@ -739,7 +744,7 @@ describe('repairPair', () => {
       mend: mender,
       runDir,
       ledgerFile: join(runDir, 'ledger.jsonl'),
-      makeGateFetch: (pushed) => failedGateFetch(pushed, [{ path: 'test/a.test.ts', value: 49.5 }]),
+      makeGateFetch: (pushed) => failedGateFetch(pushed, [{ path: 'test/a.test.ts', duplicated: 99, newLines: 200 }]),
     });
     const result = await repairPair(ctx, {
       baseSha: clash.baseSha,
@@ -767,7 +772,7 @@ describe('repairPair', () => {
     const mender = makeMender(() => ({ outcome: 'edited', write: goodWrite }));
     const { ctx } = await buildContext(clash, {
       mend: mender,
-      makeGateFetch: (pushed) => failedGateFetch(pushed, [{ path: 'f.txt', value: 49.5 }]),
+      makeGateFetch: (pushed) => failedGateFetch(pushed, [{ path: 'f.txt', duplicated: 99, newLines: 200 }]),
     });
     const result = await repairPair(ctx, {
       baseSha: clash.baseSha,
@@ -777,12 +782,13 @@ describe('repairPair', () => {
     });
 
     expect(result.outcome).toBe('needs-person');
-    expect(result.reason).toContain('same tree');
+    expect(result.reason).toContain('49.5% of the new lines are copies, the limit is 3%');
+    expect(result.reason).toContain('f.txt');
     expect(mender.calls()).toBe(2);
     const refused = ctx.ledger.entries().find((entry) => entry.kind === 'repair.refused');
     expect(String(refused?.detail)).toContain('49.5% of the new lines are copies, the limit is 3%');
     expect(String(refused?.detail)).toContain('f.txt');
-    expect(String(refused?.detail)).toContain('49.5 new duplicated lines');
+    expect(String(refused?.detail)).toContain('99 new duplicated lines');
   });
 
   it('reads both sides from the base-merged trees, not the pull request heads', async () => {

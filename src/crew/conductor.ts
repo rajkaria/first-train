@@ -9,11 +9,16 @@ export interface Announced {
 
 const INSTRUCTIONS = [
   'You are the station announcer for a night train of pull requests.',
-  'Write one funny headline and up to four short, plain sentences.',
+  'The headline is one plain sentence in sentence case that starts with what the maintainer cares about: how many pull requests can land now, or, if none, the main reason.',
+  'Put that sentence in headline, and up to three short plain sentences in text.',
+  'No counts in a row.',
   'Use only numbers that appear in the facts, written in digits or in words from one to twenty.',
   'Do not use exclamation marks, links, the at sign or the hash sign.',
+  'Good headline examples: "Three pull requests can land now.", "One pull request can land now after the repair.", "Nothing can land yet because the checks did not finish."',
   'Answer with one JSON object with keys headline and text.',
 ].join(' ');
+
+const NUMBER_TOKEN = /(?:\d+(?:\.\d+)?|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\b)/gi;
 
 const WORD_NUMBERS: Record<string, string> = {
   one: '1',
@@ -96,6 +101,30 @@ function sentenceCount(text: string): number {
     .filter((part) => part !== '').length;
 }
 
+function sentenceCaseProblem(text: string): string {
+  const trimmed = text.trim();
+  if (/^[a-z]/.test(trimmed)) return 'headline must start in sentence case';
+  const words = trimmed.split(/\s+/).filter((word) => word !== '');
+  let capitals = 0;
+  for (let index = 1; index < words.length; index += 1) {
+    const letter = /[A-Za-z]/.exec(words[index]!)?.[0];
+    if (letter !== undefined && letter === letter.toUpperCase()) capitals += 1;
+  }
+  return capitals >= 2 ? 'headline must be in sentence case' : '';
+}
+
+function countsInRowProblem(text: string): string {
+  const matches = [...text.matchAll(NUMBER_TOKEN)];
+  for (let index = 1; index < matches.length; index += 1) {
+    const previous = matches[index - 1]!;
+    const current = matches[index]!;
+    const between = text.slice((previous.index ?? 0) + previous[0].length, current.index ?? 0);
+    const words = between.split(/\s+/).filter((word) => /[A-Za-z0-9]/.test(word));
+    if (words.length <= 4) return 'the answer lists counts in a row';
+  }
+  return '';
+}
+
 function parseAnswer(facts: Record<string, number | string>): (value: unknown) => { headline: string; text: string } {
   const allowed = allowedFrom(facts);
   return (value: unknown) => {
@@ -116,6 +145,13 @@ function parseAnswer(facts: Record<string, number | string>): (value: unknown) =
       if (problem !== '') throw new Error(`${problem}.`);
     }
     if (sentenceCount(text) > 4) throw new Error('text must be up to four sentences.');
+    if (sentenceCount(headline) > 1) throw new Error('headline must be one sentence.');
+    const caseProblem = sentenceCaseProblem(headline);
+    if (caseProblem !== '') throw new Error(`${caseProblem}.`);
+    for (const part of [headline, text]) {
+      const rowProblem = countsInRowProblem(part);
+      if (rowProblem !== '') throw new Error(`${rowProblem}.`);
+    }
     const number = numberProblem(`${headline} ${text}`, allowed);
     if (number !== '') throw new Error(`${number}.`);
     return { headline, text };

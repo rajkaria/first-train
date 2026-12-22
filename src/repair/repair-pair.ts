@@ -9,8 +9,8 @@ import { needsPerson } from '../queue/scout.js';
 import { pairBody } from '../train/body.js';
 import { pairBranch, type Car } from '../train/couple.js';
 import { prove, failingGateIssues, type Proof } from '../train/verify.js';
-import { blameCars, formatIssue } from '../train/blame.js';
-import { gateBlameIssues, type GateIssue } from '../sonar/gate.js';
+import { blameCars, formatIssue, type BlamedCar } from '../train/blame.js';
+import { duplicationLimit, gateBlameIssues, type GateIssue } from '../sonar/gate.js';
 import type { CommitChecks } from '../train/checks.js';
 import { shortHash } from '../util/text.js';
 import { openClash, readBlob, type ClashCase, type ClashFile, type Side } from './clash.js';
@@ -40,11 +40,16 @@ export interface PairResult {
   attempts: AttemptFacts[];
   usd: number;
   gateBlame?: number;
+  gateBlameFails?: boolean;
   kind?: string;
 }
 
-const MEND_TIMEOUT_MS = 30 * 60 * 1000;
+const ATTEMPT_TIMEOUTS_MS = [10 * 60 * 1000, 8 * 60 * 1000];
 const MAX_ATTEMPTS = 2;
+
+function attemptTimeout(attempt: number): number {
+  return ATTEMPT_TIMEOUTS_MS[Math.min(attempt - 1, ATTEMPT_TIMEOUTS_MS.length - 1)]!;
+}
 
 function sideReaders(ctx: Context, clash: ClashCase): { base: Reader; a: Reader; b: Reader } {
   return {
@@ -137,6 +142,7 @@ interface Accepted {
   car: Car | null;
   feedback: string;
   gateBlame?: number;
+  gateBlameFails?: boolean;
 }
 
 async function repairedFiles(ctx: Context, clash: ClashCase, tree: string): Promise<string[]> {
@@ -189,19 +195,49 @@ async function gateOnlyRefusal(
   const gate = proof.gate!;
   const issues = await issuesForGate(ctx, proof.pull);
   const changed = await repairedFiles(ctx, clash, tree);
-  const inRepaired = issues.filter((issue) => changed.includes(issue.file));
-  const lines = issues.map(formatIssue).slice(0, 20);
-  if (issues.length === 0 || inRepaired.length > 0) {
+  const active = issues.filter((issue) => issue.rule !== 'duplication' || (issue.duplicatedLines ?? 0) > 0);
+  const inRepaired = active.filter((issue) => changed.includes(issue.file));
+  const lines = active.map(formatIssue).slice(0, 20);
+  if (active.length === 0 || inRepaired.length > 0) {
     return refused(proof, [gate.reason, ...lines].filter((line) => line !== '').join('\n'));
   }
-  const blamed = await blameCars(ctx.git, { baseSha: clash.baseSha, cars: pairCars(clash), issues });
-  if (blamed.car === null) {
+  const limit = duplicationLimit(gate.failed) ?? undefined;
+  const blamed = await blameCars(ctx.git, {
+    baseSha: clash.baseSha,
+    cars: pairCars(clash),
+    issues,
+    ...(limit === undefined ? {} : { limit }),
+  });
+  const owner = pairOwner(blamed.cars);
+  if (owner === null) {
     return refused(proof, [gate.reason, ...lines].filter((line) => line !== '').join('\n'));
   }
-  const pull = blamed.car.numbers[0]!;
+  const pull = owner.car.numbers[0]!;
   const reason = `${pull} does not pass the quality gate by itself: ${gateDetail(gate.reason)}`;
   ctx.ledger.write('gate.blamed', { id, pullRequest: pull, reason });
-  return { outcome: 'needs-person', retryable: false, reason, proof, car: null, feedback: '', gateBlame: pull };
+  return {
+    outcome: 'needs-person',
+    retryable: false,
+    reason,
+    proof,
+    car: null,
+    feedback: '',
+    gateBlame: pull,
+    gateBlameFails: owner.failsAlone,
+  };
+}
+
+function pairOwner(cars: readonly BlamedCar[]): BlamedCar | null {
+  let best: BlamedCar | null = null;
+  for (const car of cars) {
+    if (best === null) {
+      best = car;
+      continue;
+    }
+    if (car.duplicatedLines > best.duplicatedLines) best = car;
+    else if (car.duplicatedLines === best.duplicatedLines && car.issueCount > best.issueCount) best = car;
+  }
+  return best;
 }
 
 async function acceptAndProve(
@@ -343,6 +379,7 @@ async function runTirionAttempts(
   const attempts: AttemptFacts[] = [];
   let usd = 0;
   let lastTree: string | null = null;
+  let lastRefusal = '';
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     const step = await mendAttempt(ctx, id, clash, listMerged, attempt, input.failures);
     usd += step.usd;
@@ -377,7 +414,7 @@ async function runTirionAttempts(
         return result(
           id,
           'needs-person',
-          'the second attempt made the same tree as the first',
+          lastRefusal || 'the second attempt made the same tree as the first',
           how,
           files,
           null,
@@ -396,11 +433,13 @@ async function runTirionAttempts(
       if (accepted.outcome === 'needs-person') {
         const outcome = result(id, 'needs-person', accepted.reason, how, files, null, accepted.proof, attempts, usd);
         if (accepted.gateBlame !== undefined) outcome.gateBlame = accepted.gateBlame;
+        if (accepted.gateBlameFails !== undefined) outcome.gateBlameFails = accepted.gateBlameFails;
         return outcome;
       }
       lastTree = step.tree;
+      lastRefusal = accepted.feedback || accepted.reason;
       await logRefused(ctx, id, attempt, [
-        { rule: 'checks-or-gate', file: '', detail: accepted.feedback || accepted.reason },
+        { rule: 'checks-or-gate', file: '', detail: lastRefusal },
       ]);
       continue;
     }
@@ -541,7 +580,7 @@ async function storedAttempt(
     prompt,
     model: ctx.config.models.repair,
     capUsd: ctx.config.budgetUsd.repair,
-    timeoutMs: MEND_TIMEOUT_MS,
+    timeoutMs: attemptTimeout(attempt),
     sessionFile,
     modelKeys: ctx.modelKeys,
     githubToken: ctx.token,
@@ -674,6 +713,7 @@ async function listOnly(
     if (accepted.outcome === 'needs-person') {
       const outcome = result(id, 'needs-person', accepted.reason, 'lists', files, null, accepted.proof, attempts, usd);
       if (accepted.gateBlame !== undefined) outcome.gateBlame = accepted.gateBlame;
+      if (accepted.gateBlameFails !== undefined) outcome.gateBlameFails = accepted.gateBlameFails;
       return outcome;
     }
     return result(id, 'failed', accepted.reason, 'lists', files, null, accepted.proof, attempts, usd, accepted.retryable);
@@ -718,6 +758,7 @@ function logDone(ctx: Context, outcome: PairResult): void {
 
 function storeGateBlame(ctx: Context, input: { a: Side; b: Side }, outcome: PairResult): void {
   if (outcome.gateBlame === undefined) return;
+  if (outcome.gateBlameFails === false) return;
   const side = input.a.number === outcome.gateBlame ? input.a : input.b;
   const memory = openMemory(join(ctx.runDir, '..', 'memory.jsonl'));
   memory.put({

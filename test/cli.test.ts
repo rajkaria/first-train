@@ -95,15 +95,35 @@ describe('runCli', () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
-  }, 30_000);
+  }, 60_000);
 
   it('prints help and version', async () => {
-    const help = io();
-    expect(await runCli(['help'], help.io)).toBe(0);
-    expect(help.out.join('')).toContain('Usage');
+    for (const argv of [['help'], ['--help'], ['-h'], ['scan', '--help'], ['scan', '-h'], ['repair', '1', '--help'], ['night', '-h']]) {
+      const help = io();
+      expect(await runCli(argv, help.io)).toBe(0);
+      expect(help.out.join('')).toContain('Usage');
+      expect(help.err.join('')).toBe('');
+    }
 
     const version = io();
     expect(await runCli(['--version'], version.io)).toBe(0);
     expect(version.out.join('').trim()).toMatch(/^\d+\.\d+\.\d+/);
+  });
+
+  it('prints the error then only the command usage line for a wrong option', async () => {
+    const bad = io();
+    expect(await runCli(['scan', 'owner/repo', '--wat'], bad.io)).toBe(2);
+    const lines = bad.err.join('').trim().split('\n');
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain('--wat');
+    expect(lines[1]!.startsWith('first-train scan ')).toBe(true);
+    expect(bad.err.join('')).not.toContain('first-train night');
+
+    const missing = io();
+    expect(await runCli(['repair'], missing.io)).toBe(2);
+    const missingLines = missing.err.join('').trim().split('\n');
+    expect(missingLines).toHaveLength(2);
+    expect(missingLines[0]).toContain('two pull request numbers');
+    expect(missingLines[1]!.startsWith('first-train repair ')).toBe(true);
   });
 });

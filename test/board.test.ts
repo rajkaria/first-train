@@ -446,6 +446,88 @@ describe('board', () => {
     }
   });
 
+  it('drops every car with copies in one step and remembers only cars that fail alone', async () => {
+    const { t, base } = await baseRepo();
+    const one = await commitOnBranch(t, base, 'one', { 'src/one.ts': 'export const one = 1;\n' }, null, 'one');
+    const two = await commitOnBranch(t, base, 'two', { 'src/two.ts': 'export const two = 1;\n' }, null, 'two');
+    const good = await commitOnBranch(t, base, 'good', { 'src/good.ts': 'export const good = 1;\n' }, null, 'good');
+    const failingShas = new Set<string>();
+    const h = await makeHarness(t, {
+      onPush: (sha, branch) => {
+        if (failingShas.size === 0 && /^first-train\/[0-9a-f]{12}$/.test(branch)) failingShas.add(sha);
+      },
+      gate: () =>
+        gateDeps((url) => {
+          if (url.includes('project_pull_requests/list')) {
+            return json({
+              pullRequests: h.fake.state.owned.map((owned) => ({
+                key: String(owned.pull.number),
+                analysisDate: '2026-01-01T00:00:00Z',
+                commit: { sha: owned.pull.headSha },
+                status: failingShas.has(owned.pull.headSha)
+                  ? { qualityGateStatus: 'ERROR', bugs: 0, vulnerabilities: 0, codeSmells: 0 }
+                  : { qualityGateStatus: 'OK' },
+              })),
+            });
+          }
+          if (url.includes('project_status')) {
+            return json({
+              projectStatus: {
+                status: 'ERROR',
+                conditions: [
+                  {
+                    metricKey: 'new_duplicated_lines_density',
+                    status: 'ERROR',
+                    actualValue: '3.48',
+                    errorThreshold: '3.4',
+                  },
+                ],
+              },
+            });
+          }
+          if (url.includes('component_tree')) {
+            const files = [
+              { path: 'src/one.ts', duplicated: 600, newLines: 20000 },
+              { path: 'src/two.ts', duplicated: 100, newLines: 100 },
+              { path: 'src/good.ts', duplicated: 0, newLines: 50 },
+            ];
+            return json({
+              components: files.map((file) => ({
+                key: `acme_app:${file.path}`,
+                path: file.path,
+                measures: [
+                  { metric: 'new_duplicated_lines', periods: [{ index: 1, value: String(file.duplicated) }] },
+                  { metric: 'new_lines', periods: [{ index: 1, value: String(file.newLines) }] },
+                ],
+              })),
+            });
+          }
+          if (url.includes('/api/issues/search')) return json({ issues: [] });
+          if (url.includes('hotspots/search')) return json({ hotspots: [] });
+          return new Response('not found', { status: 404 });
+        }),
+    });
+    const result = await board(h.ctx, boardInput(base, passedChecks(base), [car('1', one), car('2', two), car('3', good)]));
+
+    expect(result.outcome).toBe('ready');
+    expect(result.tries).toBe(2);
+    expect(result.cars.map((item) => item.id)).toEqual(['3']);
+    expect(result.dropped.map((item) => item.car.id)).toEqual(['1', '2']);
+    const firstWhy = result.dropped[0]?.why;
+    expect(firstWhy?.kind).toBe('gate');
+    if (firstWhy?.kind === 'gate') {
+      expect(firstWhy.issues.join(' ')).toContain('600 of its 20000 new lines are copies');
+    }
+    const secondWhy = result.dropped[1]?.why;
+    expect(secondWhy?.kind).toBe('gate');
+    if (secondWhy?.kind === 'gate') {
+      expect(secondWhy.issues.join(' ')).toContain('100 of its 100 new lines are copies');
+    }
+    const memory = openMemory(h.memoryFile);
+    expect(memory.get(gateKey(one))).toBeNull();
+    expect(memory.get(gateKey(two))?.kind).toBe('gate');
+  });
+
   it('remembers a crowd so the same cars do not board and fail again', async () => {
     const { t, base } = await baseRepo();
     const one = await commitOnBranch(t, base, 'one', { 'one.txt': 'one\n' }, null, 'one');

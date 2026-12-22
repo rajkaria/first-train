@@ -3,7 +3,7 @@ import type { Context } from '../context.js';
 import type { Entry } from '../ledger/ledger.js';
 import { crowdKey, gateKey, openMemory, pairKey } from '../crew/memory.js';
 import { resolveSha } from '../git/repo.js';
-import { gateBlameIssues, type GateIssue } from '../sonar/gate.js';
+import { duplicationLimit, gateBlameIssues, type GateIssue } from '../sonar/gate.js';
 import { blameCars } from './blame.js';
 import { trainBody, type RepairSummary } from './body.js';
 import type { CommitChecks } from './checks.js';
@@ -374,35 +374,49 @@ async function handleNewFailures(
   return { kind: 'retry', cars: cars.filter((car) => car.id !== last.id) };
 }
 
-async function handleGate(state: State, cars: Car[], proof: Proof): Promise<Action> {
-  const gateReason = proof.gate?.reason ?? 'The quality gate did not pass.';
-  if (state.ctx.gate === null) return notReady(state, gateReason, cars);
-  let issues: GateIssue[] = [];
+async function gateIssuesFor(state: State, proof: Proof): Promise<GateIssue[]> {
+  if (state.ctx.gate === null) return [];
   try {
-    issues = await gateBlameIssues(state.ctx.gate, { pullRequest: proof.pull });
+    return await gateBlameIssues(state.ctx.gate, { pullRequest: proof.pull });
   } catch {
-    issues = [];
+    return [];
   }
-  const blamed = await blameCars(state.ctx.git, {
-    baseSha: state.baseSha,
-    cars,
-    issues,
-  });
-  if (blamed.car === null) return notReady(state, gateReason, cars);
-  recordDrop(state, blamed.car, { kind: 'gate', issues: blamed.issues, reason: gateReason });
+}
+
+function rememberGate(state: State, car: Car, issues: string[], reason: string): void {
   state.memory.put({
-    key: gateKey(blamed.car.sha),
+    key: gateKey(car.sha),
     run: state.ctx.ledger.run,
     kind: 'gate',
     outcome: 'dropped',
     facts: {
       baseSha: state.baseSha,
-      carSha: blamed.car.sha,
-      issues: blamed.issues,
-      reason: gateReason,
+      carSha: car.sha,
+      issues,
+      reason,
     },
   });
-  return { kind: 'retry', cars: cars.filter((car) => car.id !== blamed.car!.id) };
+}
+
+async function handleGate(state: State, cars: Car[], proof: Proof): Promise<Action> {
+  const gateReason = proof.gate?.reason ?? 'The quality gate did not pass.';
+  if (state.ctx.gate === null) return notReady(state, gateReason, cars);
+  const issues = await gateIssuesFor(state, proof);
+  const limit = duplicationLimit(proof.gate?.failed ?? []) ?? undefined;
+  const blamed = await blameCars(state.ctx.git, {
+    baseSha: state.baseSha,
+    cars,
+    issues,
+    ...(limit === undefined ? {} : { limit }),
+  });
+  if (blamed.cars.length === 0) return notReady(state, gateReason, cars);
+  const droppedIds = new Set<string>();
+  for (const item of blamed.cars) {
+    droppedIds.add(item.car.id);
+    recordDrop(state, item.car, { kind: 'gate', issues: item.issues, reason: gateReason });
+    if (item.failsAlone) rememberGate(state, item.car, item.issues, gateReason);
+  }
+  return { kind: 'retry', cars: cars.filter((car) => !droppedIds.has(car.id)) };
 }
 
 async function step(state: State, cars: Car[]): Promise<Action> {

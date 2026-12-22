@@ -177,7 +177,7 @@ export async function failingGateIssues(ctx: Context, pull: number): Promise<str
   const deps = gateDeps(ctx);
   if (deps === null) return [];
   const issues = await gateBlameIssues(deps, { pullRequest: pull });
-  return issues.map(
-    (issue) => `${issue.file}${issue.line === null ? '' : `:${issue.line}`} ${issue.severity}: ${issue.message}`,
-  );
+  return issues
+    .filter((issue) => issue.rule !== 'duplication' || (issue.duplicatedLines ?? 0) > 0)
+    .map((issue) => `${issue.file}${issue.line === null ? '' : `:${issue.line}`} ${issue.severity}: ${issue.message}`);
 }
