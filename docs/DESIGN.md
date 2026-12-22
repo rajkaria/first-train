@@ -51,7 +51,7 @@ src/
   sonar/...              gate, issues
   crew/...               Omega agents, workflow, checkpoint, memory, night
   report/...             facts, html, markdown
-  drill/drill.ts         offline restart test
+  drill/...              offline restart test, world on disk, child process
 ```
 
 ## Shared types (`src/types.ts`)
@@ -162,3 +162,11 @@ A night is a loop of rounds that runs without a person. One round is an Omega wo
 6. `note` writes `round.done`, loads the morning report when it is there, and records how many pairs have no verdict yet.
 
 Each step returns plain JSON for the next one and the runner saves the newest checkpoint to `checkpoint.json` by writing a temporary file, syncing it and renaming it. A broken, finished or older-version checkpoint is ignored. The night keeps its lock in `lock`, writes `night.start`, `night.waiting`, `night.alive`, `night.gap` when the alive timer runs over three minutes late, `night.budget`, `round.failed`, `night.stopped` when a signal comes, and `night.done` at the end. Spend is summed from the ledger, so a restart adds it up again. The report states clock gaps in plain words and takes them off the hours it claims to have run. Rounds wait for the rescan time when nothing is left, go straight on only after progress (a new verdict, a new car dropped or a new train proved) and otherwise wait with the reason `The last round changed nothing`. A failed round is retried with a growing wait, and no round or repair starts within 15 minutes of the end time. `first-train night` runs the loop and `first-train ride` runs one round.
+
+## Drill
+
+`first-train drill` is an offline restart test. It builds a temp folder with a small git repository, a base and six pull requests. GitHub, the checks, SonarQube and the models are stand-ins backed by `world.json` on disk, written by unique temp file, fsync and rename. Branch pushes are real git pushes to a bare repository in the temp folder. The world counts every effect it receives: branch pushes, pull requests opened, comments and merges.
+
+It first runs one round without a kill in its own world as the control. Then it runs the round in child processes (`dist/drill/child.js`), killing each with SIGKILL at points spread over the round: after every workflow checkpoint and between an outside effect and its ledger line. Each kill reports the point and waits; the next child starts on the same run folder. After at least eight kills, one child runs to the end.
+
+The comparison checks that the train branch has the same tree as the control, no branch was pushed twice with the same commit, no second pull request was opened for one branch, no model question with a recorded answer was asked again except an interrupted one, the ledger has no torn or repeated effect lines, and the effect counts match the control. `--keep` keeps the temp folder and prints its path. `--json` prints the result as JSON. The exit code is 0 only when every line is ok.

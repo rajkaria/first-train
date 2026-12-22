@@ -6,6 +6,7 @@ import { runScanCommand, USAGE, UsageError } from './commands/scan.js';
 import { runInitCommand } from './commands/init.js';
 import { runRepairCommand } from './commands/repair.js';
 import { runReportCommand } from './commands/report.js';
+import { runDrillCommand } from './commands/drill.js';
 import { runNightCommand } from './commands/night.js';
 import { runRideCommand } from './commands/ride.js';
 
@@ -73,6 +74,9 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     }
     if (command === 'report') {
       return await runReportCommand(rest, io);
+    }
+    if (command === 'drill') {
+      return await runDrillCommand(rest, io);
     }
     throw new UsageError(`unknown command "${command}". Run first-train help.`);
   } catch (error) {

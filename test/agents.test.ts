@@ -126,6 +126,20 @@ describe('agents', () => {
     expect(String(refused!.reason)).toContain('clashing');
   });
 
+  it('reuses a recorded answer instead of asking the same question again', async () => {
+    const { run, requests } = queueRun([
+      { text: '{"order":["1","3"],"repairs":["1+2"],"why":"Approved cars first."}' },
+    ]);
+    const { deps, ledger } = await makeDeps(run);
+
+    const first = await dispatch(deps, dispatchInput());
+    const second = await dispatch(deps, dispatchInput());
+
+    expect(second).toEqual(first);
+    expect(requests).toHaveLength(1);
+    expect(ledger.entries().filter((entry) => entry.kind === 'agent.asked')).toHaveLength(1);
+  });
+
   it('refuses a dispatcher that names an unknown car', async () => {
     const { run } = queueRun([
       { text: '{"order":["99"],"repairs":[],"why":"Mystery car."}' },

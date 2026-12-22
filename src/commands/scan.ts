@@ -20,6 +20,7 @@ export const USAGE = [
   '  first-train night [--config file] [--until 08:30 | --hours 7] [--run id] [--rescan 20] [--stop-when-done]  work through the night',
   '  first-train ride [--config file]  run one round and print the summary',
   '  first-train report [run id] [--runs folder] [--html file] [--md file] [--open]  write the morning report',
+  '  first-train drill [--keep] [--json]  offline restart test: kill the round at named points and check nothing is done twice',
   '  first-train help  show this help',
   '  first-train --version  show the version',
 ].join('\n');

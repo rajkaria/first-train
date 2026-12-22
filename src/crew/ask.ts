@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { createProviderFromModel, runAgent, type ToolDefinition } from '@future-agi/omega-core';
 import type { Ledger } from '../ledger/ledger.js';
+import { shortHash } from '../util/text.js';
 
 export interface AskRequest {
   role: 'dispatcher' | 'detective' | 'conductor';
@@ -137,6 +138,10 @@ function defaultRun(request: AskRequest): Promise<AskReply> {
   });
 }
 
+export function questionKey(role: string, instructions: string, payload: string): string {
+  return shortHash(role, instructions, payload);
+}
+
 function dataPrompt(instructions: string, data: Record<string, unknown>, id: string): string {
   const payload = JSON.stringify(data);
   return [
@@ -232,7 +237,27 @@ async function runWithin(
   }
 }
 
+function findCached<T>(input: AskInput<T>, question: string, ledger: Ledger): Asked<T> | undefined {
+  const entries = ledger.entries();
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index]!;
+    if (entry.kind !== 'agent.asked' || entry.role !== input.role || entry.question !== question) continue;
+    if (entry.problem !== '' || typeof entry.answer !== 'string') continue;
+    try {
+      const value = input.parse(extractJson(entry.answer));
+      return { value, usd: 0, tokensIn: 0, tokensOut: 0, problem: '' };
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
 export async function ask<T>(deps: AskDeps, input: AskInput<T>): Promise<Asked<T>> {
+  const question = questionKey(input.role, input.instructions, JSON.stringify(input.data));
+  const cached = findCached(input, question, deps.ledger);
+  if (cached !== undefined) return cached;
+
   const started = Date.now();
   const id = randomBytes(8).toString('hex');
   const baseInput = dataPrompt(input.instructions, input.data, id);
@@ -241,6 +266,7 @@ export async function ask<T>(deps: AskDeps, input: AskInput<T>): Promise<Asked<T
   let tokensOut = 0;
   let problem = '';
   let value: T | null = null;
+  let answerText = '';
 
   const work = async (signal: AbortSignal): Promise<Attempt> => {
     let prompt = baseInput;
@@ -262,6 +288,7 @@ export async function ask<T>(deps: AskDeps, input: AskInput<T>): Promise<Asked<T
         const raw = extractJson(reply.text);
         value = input.parse(raw);
         problem = '';
+        answerText = reply.text;
         return { value };
       } catch (error) {
         lastError = messageOf(error);
@@ -292,6 +319,8 @@ export async function ask<T>(deps: AskDeps, input: AskInput<T>): Promise<Asked<T
   deps.ledger.write('agent.asked', {
     role: input.role,
     model: deps.model,
+    question,
+    answer: answerText,
     tokensIn,
     tokensOut,
     usd: price.usd,
