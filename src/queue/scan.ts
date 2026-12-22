@@ -11,10 +11,12 @@ export interface ScanOptions {
   repo: string;
   github: GitHub;
   base?: string;
+  baseRepo?: string;
   limit?: number;
   maxCars?: number;
   cacheDir?: string;
   cloneUrl?: string;
+  baseCloneUrl?: string;
   now?: () => Date;
   onStep?: (text: string) => void;
 }
@@ -42,7 +44,12 @@ export async function scan(options: ScanOptions): Promise<ScanResult> {
   const mirror = await openMirror(options.cloneUrl ?? `https://github.com/${repo}.git`, mirrorDir(repo, options.cacheDir));
 
   onStep('Fetching the base branch');
-  await fetchRefs(mirror, [`refs/heads/${base}:refs/first-train/base`]);
+  if (options.baseRepo !== undefined && options.baseRepo !== repo) {
+    const baseUrl = options.baseCloneUrl ?? `https://github.com/${options.baseRepo}.git`;
+    await mirror.git(['fetch', '--no-tags', '--force', baseUrl, `refs/heads/${base}:refs/first-train/base`]);
+  } else {
+    await fetchRefs(mirror, [`refs/heads/${base}:refs/first-train/base`]);
+  }
   const baseSha = await resolveSha(mirror, 'refs/first-train/base');
 
   onStep('Fetching pull request heads');

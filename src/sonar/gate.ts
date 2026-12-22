@@ -48,13 +48,13 @@ function scrub(text: string, token: string | undefined): string {
   return text.split(token).join('');
 }
 
-async function getJson(deps: GateDeps, url: string): Promise<FetchOutcome> {
+async function getJson(deps: GateDeps, url: string, retries = MAX_RETRIES): Promise<FetchOutcome> {
   const fetchFn = deps.fetch ?? ((input: string, init?: RequestInit) => fetch(input, init));
   const sleep = deps.sleep ?? defaultSleep;
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (deps.token) headers['Authorization'] = `Bearer ${deps.token}`;
   let lastMessage = 'Sonar did not answer.';
-  for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
     try {
       const response = await fetchFn(url, { headers });
       if (response.ok) {
@@ -69,7 +69,7 @@ async function getJson(deps: GateDeps, url: string): Promise<FetchOutcome> {
       const detail = error instanceof Error && error.message ? error.message : 'the request failed';
       lastMessage = scrub(`could not reach Sonar: ${detail}`, deps.token);
     }
-    if (attempt < MAX_RETRIES) {
+    if (attempt < retries) {
       await sleep(1000 * (attempt + 1));
     }
   }
@@ -189,28 +189,149 @@ export async function waitForGate(
   return gate;
 }
 
-export async function gateIssues(deps: GateDeps, want: { pullRequest: number }): Promise<GateIssue[]> {
+function projectFile(projectKey: string, component: string): string {
+  const prefix = `${projectKey}:`;
+  return component.startsWith(prefix) ? component.slice(prefix.length) : component;
+}
+
+function issueFrom(projectKey: string, issue: Record<string, unknown>, ruleKey: string): GateIssue {
+  const component = typeof issue.component === 'string' ? issue.component : '';
+  return {
+    rule: typeof issue.rule === 'string' ? issue.rule : ruleKey,
+    severity: typeof issue.severity === 'string' ? issue.severity : '',
+    message: typeof issue.message === 'string' ? issue.message : '',
+    file: projectFile(projectKey, component),
+    line: typeof issue.line === 'number' && Number.isFinite(issue.line) ? issue.line : null,
+  };
+}
+
+async function fetchIssues(
+  deps: GateDeps,
+  pullRequest: number,
+  types: string,
+  retries = MAX_RETRIES,
+): Promise<GateIssue[]> {
   const host = cleanHost(deps.host);
   const url =
     `${host}/api/issues/search?componentKeys=${encodeURIComponent(deps.projectKey)}` +
-    `&pullRequest=${want.pullRequest}&resolved=false&ps=100`;
-  const outcome = await getJson(deps, url);
+    `&pullRequest=${pullRequest}&resolved=false&types=${encodeURIComponent(types)}&ps=100`;
+  const outcome = await getJson(deps, url, retries);
   if (!outcome.ok) {
     throw new Error(`${outcome.message}. Check Sonar and try again.`);
   }
   if (!isObject(outcome.data) || !Array.isArray(outcome.data.issues)) {
     throw new Error('Sonar answered with an unexpected issue list. Check the Sonar project key and host.');
   }
-  const prefix = `${deps.projectKey}:`;
-  return outcome.data.issues.filter(isObject).map((issue) => {
-    const component = typeof issue.component === 'string' ? issue.component : '';
-    const file = component.startsWith(prefix) ? component.slice(prefix.length) : component;
-    return {
-      rule: typeof issue.rule === 'string' ? issue.rule : '',
-      severity: typeof issue.severity === 'string' ? issue.severity : '',
-      message: typeof issue.message === 'string' ? issue.message : '',
+  return outcome.data.issues.filter(isObject).map((issue) => issueFrom(deps.projectKey, issue, ''));
+}
+
+export async function gateIssues(deps: GateDeps, want: { pullRequest: number }): Promise<GateIssue[]> {
+  return fetchIssues(deps, want.pullRequest, 'BUG,VULNERABILITY');
+}
+
+export interface GateCondition {
+  metricKey: string;
+  status: string;
+}
+
+export async function gateConditions(deps: GateDeps, want: { pullRequest: number }): Promise<GateCondition[]> {
+  const host = cleanHost(deps.host);
+  const url =
+    `${host}/api/qualitygates/project_status?projectKey=${encodeURIComponent(deps.projectKey)}` +
+    `&pullRequest=${want.pullRequest}`;
+  const outcome = await getJson(deps, url, 0);
+  if (!outcome.ok || !isObject(outcome.data) || !isObject(outcome.data.projectStatus)) return [];
+  const conditions = outcome.data.projectStatus.conditions;
+  if (!Array.isArray(conditions)) return [];
+  const out: GateCondition[] = [];
+  for (const item of conditions) {
+    if (!isObject(item)) continue;
+    out.push({
+      metricKey: typeof item.metricKey === 'string' ? item.metricKey : '',
+      status: typeof item.status === 'string' ? item.status : '',
+    });
+  }
+  return out;
+}
+
+export async function gateHotspots(deps: GateDeps, want: { pullRequest: number }): Promise<GateIssue[]> {
+  const host = cleanHost(deps.host);
+  const url =
+    `${host}/api/hotspots/search?projectKey=${encodeURIComponent(deps.projectKey)}` +
+    `&pullRequest=${want.pullRequest}&status=TO_REVIEW&ps=100`;
+  const outcome = await getJson(deps, url, 0);
+  if (!outcome.ok || !isObject(outcome.data) || !Array.isArray(outcome.data.hotspots)) return [];
+  const out: GateIssue[] = [];
+  for (const item of outcome.data.hotspots) {
+    if (!isObject(item)) continue;
+    if (typeof item.status === 'string' && item.status !== 'TO_REVIEW') continue;
+    const issue = issueFrom(deps.projectKey, item, 'hotspot');
+    if (issue.severity === '') {
+      issue.severity = typeof item.vulnerabilityProbability === 'string' ? item.vulnerabilityProbability : 'HOTSPOT';
+    }
+    out.push(issue);
+  }
+  return out;
+}
+
+export async function gateDuplications(deps: GateDeps, want: { pullRequest: number }): Promise<GateIssue[]> {
+  const host = cleanHost(deps.host);
+  const url =
+    `${host}/api/measures/component_tree?component=${encodeURIComponent(deps.projectKey)}` +
+    `&pullRequest=${want.pullRequest}&metricKeys=new_duplicated_lines&qualifiers=FIL&ps=500`;
+  const outcome = await getJson(deps, url, 0);
+  if (!outcome.ok || !isObject(outcome.data) || !Array.isArray(outcome.data.components)) return [];
+  const out: GateIssue[] = [];
+  for (const component of outcome.data.components) {
+    if (!isObject(component) || !Array.isArray(component.measures)) continue;
+    const measure = component.measures.find(
+      (item) => isObject(item) && item.metric === 'new_duplicated_lines',
+    );
+    if (!isObject(measure)) continue;
+    const value = Number(measure.value);
+    if (!Number.isFinite(value) || value <= 0) continue;
+    const key = typeof component.key === 'string' ? component.key : '';
+    const file = typeof component.path === 'string' && component.path !== '' ? component.path : projectFile(deps.projectKey, key);
+    out.push({
+      rule: 'duplication',
+      severity: 'DUPLICATION',
+      message: `${measure.value} new duplicated lines`,
       file,
-      line: typeof issue.line === 'number' && Number.isFinite(issue.line) ? issue.line : null,
-    };
-  });
+      line: null,
+    });
+  }
+  return out;
+}
+
+function conditionWants(conditions: readonly GateCondition[], needle: string): boolean {
+  const failed = conditions.filter((condition) => condition.status !== 'OK' && condition.status !== '');
+  if (failed.length === 0) return true;
+  return failed.some((condition) => condition.metricKey.toLowerCase().includes(needle));
+}
+
+function wantsBugs(conditions: readonly GateCondition[]): boolean {
+  const failed = conditions.filter((condition) => condition.status !== 'OK' && condition.status !== '');
+  if (failed.length === 0) return true;
+  return failed.some((condition) => condition.metricKey.toLowerCase().includes('bug'));
+}
+
+export async function gateBlameIssues(deps: GateDeps, want: { pullRequest: number }): Promise<GateIssue[]> {
+  const conditions = await gateConditions(deps, want).catch(() => [] as GateCondition[]);
+  const issues: GateIssue[] = [];
+  const bugs = wantsBugs(conditions);
+  const vulnerabilities = conditionWants(conditions, 'vulnerab');
+  if (bugs || vulnerabilities) {
+    const types: string[] = [];
+    if (bugs) types.push('BUG');
+    if (vulnerabilities) types.push('VULNERABILITY');
+    const found = await fetchIssues(deps, want.pullRequest, types.join(','), 1).catch(() => [] as GateIssue[]);
+    issues.push(...found);
+  }
+  if (conditionWants(conditions, 'hotspot') || conditionWants(conditions, 'security')) {
+    issues.push(...(await gateHotspots(deps, want).catch(() => [] as GateIssue[])));
+  }
+  if (conditionWants(conditions, 'duplicat')) {
+    issues.push(...(await gateDuplications(deps, want).catch(() => [] as GateIssue[])));
+  }
+  return issues;
 }

@@ -14,6 +14,7 @@ export class UsageError extends Error {
 
 export const USAGE = [
   'Usage: first-train scan <owner/repo> [--base b] [--limit n] [--max-cars n] [--json]',
+  '       first-train repair <number> <number> [--config file] [--runs dir] [--run id]',
   '       first-train help',
   '       first-train --version',
 ].join('\n');

@@ -282,13 +282,13 @@ describe('closePublished', () => {
     await src.repo.git(['push', bare.dir, `${sha}:refs/heads/${BRANCH}`]);
     const pull = await publishPull({ ...deps, github }, { branch: BRANCH, base: 'main', title: 'T', body: 'B' });
 
-    await closePublished({ ...deps, github }, { number: pull.number, branch: BRANCH, why: 'superseded' });
+    await closePublished({ ...deps, github }, { number: pull.number, branch: BRANCH, why: 'superseded', base: 'main' });
     expect(fake.state.owned).toHaveLength(0);
-    await closePublished({ ...deps, github }, { number: pull.number, branch: BRANCH, why: 'again' });
+    await closePublished({ ...deps, github }, { number: pull.number, branch: BRANCH, why: 'again', base: 'main' });
     expect(fake.calls.filter((c) => c.method === 'closePull')).toHaveLength(1);
 
     await expect(
-      closePublished({ ...deps, github }, { number: 1, branch: 'main', why: 'no' }),
+      closePublished({ ...deps, github }, { number: 1, branch: 'main', why: 'no', base: 'main' }),
     ).rejects.toThrow();
   });
 });

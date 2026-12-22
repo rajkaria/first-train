@@ -1,0 +1,215 @@
+import { tool, type ToolDefinition } from '@future-agi/omega-core';
+import { shorten } from '../util/text.js';
+import { ask, type AskDeps } from './ask.js';
+
+export type ClashKind = 'neighbours' | 'broken-promise' | 'same-fix' | 'opposite' | 'unclear';
+
+export interface DetectiveInput {
+  a: { id: string; title: string; diff: string };
+  b: { id: string; title: string; diff: string };
+  files: string[];
+  failures: string[];
+}
+
+export interface Proof {
+  file: string;
+  line: string;
+}
+
+export interface Investigated {
+  kind: ClashKind;
+  why: string;
+  proof: Proof[];
+}
+
+const KINDS: readonly ClashKind[] = ['neighbours', 'broken-promise', 'same-fix', 'opposite', 'unclear'];
+const DIFF_LIMIT = 40_000;
+const PROMPT_DIFF_LIMIT = 12_000;
+
+const INSTRUCTIONS = [
+  'You are the detective for two pull requests that clash.',
+  'Name the kind of clash: neighbours (adjacent edits), broken-promise (one breaks what the other relies on), same-fix (both make the same change), opposite (they make opposite changes) or unclear.',
+  'For same-fix and opposite, quote proof lines that appear verbatim in one of the diffs, each with its file.',
+  'Answer with one JSON object with keys kind, why and proof (a list of objects with file and line).',
+].join(' ');
+
+interface ParsedDiff {
+  sections: Map<string, string[]>;
+  changed: string[];
+  proofLines: Map<string, Set<string>>;
+}
+
+function parseDiff(diff: string): ParsedDiff {
+  const sections = new Map<string, string[]>();
+  const proofLines = new Map<string, Set<string>>();
+  const changed: string[] = [];
+  let current: string | null = null;
+
+  function ensure(file: string): void {
+    if (!sections.has(file)) {
+      sections.set(file, []);
+      proofLines.set(file, new Set());
+      changed.push(file);
+    }
+  }
+
+  for (const raw of diff.split(/\r?\n/)) {
+    let file: string | null = null;
+    const git = raw.match(/^diff --git a\/(.+?) b\/(.+)$/);
+    if (git !== null) file = git[2]!;
+    else {
+      const plus = raw.match(/^\+\+\+ b\/(.+)$/);
+      if (plus !== null) file = plus[1]!;
+      else {
+        const minus = raw.match(/^--- a\/(.+)$/);
+        if (minus !== null) file = minus[1]!;
+      }
+    }
+    if (file !== null) {
+      current = file;
+      ensure(file);
+    }
+    if (current === null) continue;
+    ensure(current);
+    sections.get(current)!.push(raw);
+    const set = proofLines.get(current)!;
+    const trimmed = raw.trim();
+    if (trimmed !== '') {
+      set.add(trimmed);
+      if (raw.length > 0 && (raw[0] === '+' || raw[0] === '-' || raw[0] === ' ')) {
+        const bare = raw.slice(1).trim();
+        if (bare !== '') set.add(bare);
+      }
+    }
+  }
+  return { sections, changed, proofLines };
+}
+
+function makeTools(aDiff: ParsedDiff, bDiff: ParsedDiff): ToolDefinition[] {
+  const listTool = tool({
+    name: 'list_changed_files',
+    description: 'List the files changed by one side of the clash.',
+    inputSchema: {
+      type: 'object',
+      properties: { side: { type: 'string', enum: ['a', 'b'] } },
+      required: ['side'],
+      additionalProperties: false,
+    },
+    annotations: { readOnly: true },
+    execute: (args) => {
+      const side = (args as Record<string, unknown>).side;
+      if (side !== 'a' && side !== 'b') throw new Error('side must be a or b');
+      return { files: side === 'a' ? aDiff.changed : bDiff.changed };
+    },
+  });
+
+  const readTool = tool({
+    name: 'read_diff',
+    description: 'Read lines of the diff for one changed file of one side.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        side: { type: 'string', enum: ['a', 'b'] },
+        file: { type: 'string' },
+        from: { type: 'number' },
+        lines: { type: 'number' },
+      },
+      required: ['side', 'file'],
+      additionalProperties: false,
+    },
+    annotations: { readOnly: true },
+    execute: (args) => {
+      const record = args as Record<string, unknown>;
+      const side = record.side;
+      if (side !== 'a' && side !== 'b') throw new Error('side must be a or b');
+      if (typeof record.file !== 'string') throw new Error('file must be a string');
+      const parsed = side === 'a' ? aDiff : bDiff;
+      const lines = parsed.sections.get(record.file);
+      if (lines === undefined) throw new Error(`file ${record.file} is not changed on side ${side}`);
+      const rawFrom = typeof record.from === 'number' && Number.isFinite(record.from) ? Math.floor(record.from) : 1;
+      const rawLines = typeof record.lines === 'number' && Number.isFinite(record.lines) ? Math.floor(record.lines) : 80;
+      const from = Math.max(1, rawFrom);
+      const count = Math.min(200, Math.max(1, rawLines));
+      return {
+        file: record.file,
+        from,
+        total: lines.length,
+        lines: lines.slice(from - 1, from - 1 + count),
+      };
+    },
+  });
+
+  return [listTool, readTool];
+}
+
+function makeParser(aProof: Map<string, Set<string>>, bProof: Map<string, Set<string>>): (value: unknown) => Investigated {
+  return (value: unknown): Investigated => {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      throw new Error('The answer must be a JSON object with kind, why and proof.');
+    }
+    const record = value as Record<string, unknown>;
+    if (typeof record.kind !== 'string' || !KINDS.includes(record.kind as ClashKind)) {
+      throw new Error('kind must be neighbours, broken-promise, same-fix, opposite or unclear.');
+    }
+    if (typeof record.why !== 'string') {
+      throw new Error('why must be a string.');
+    }
+    let kind = record.kind as ClashKind;
+    const rawProof = record.proof === undefined ? [] : record.proof;
+    if (!Array.isArray(rawProof)) throw new Error('proof must be a list of { file, line }.');
+    const proof: Proof[] = [];
+    for (const item of rawProof) {
+      if (typeof item !== 'object' || item === null || Array.isArray(item)) continue;
+      const entry = item as Record<string, unknown>;
+      if (typeof entry.file !== 'string' || typeof entry.line !== 'string') continue;
+      const file = entry.file.trim();
+      const line = entry.line.trim();
+      if (file === '' || line === '') continue;
+      const inA = aProof.get(file)?.has(line) === true;
+      const inB = bProof.get(file)?.has(line) === true;
+      if (inA || inB) proof.push({ file, line });
+    }
+    if ((kind === 'same-fix' || kind === 'opposite') && proof.length === 0) kind = 'unclear';
+    return { kind, why: shorten(record.why, 400), proof };
+  };
+}
+
+export async function investigate(deps: AskDeps, input: DetectiveInput): Promise<Investigated> {
+  const aDiffText = input.a.diff.slice(0, DIFF_LIMIT);
+  const bDiffText = input.b.diff.slice(0, DIFF_LIMIT);
+  const aDiff = parseDiff(aDiffText);
+  const bDiff = parseDiff(bDiffText);
+  const needsTools = aDiffText.length > PROMPT_DIFF_LIMIT || bDiffText.length > PROMPT_DIFF_LIMIT;
+  const tools = needsTools ? makeTools(aDiff, bDiff) : undefined;
+
+  const data: Record<string, unknown> = {
+    a: needsTools && aDiffText.length > PROMPT_DIFF_LIMIT
+      ? { id: input.a.id, title: input.a.title, diffInTools: true }
+      : { id: input.a.id, title: input.a.title, diff: aDiffText },
+    b: needsTools && bDiffText.length > PROMPT_DIFF_LIMIT
+      ? { id: input.b.id, title: input.b.title, diffInTools: true }
+      : { id: input.b.id, title: input.b.title, diff: bDiffText },
+    files: input.files,
+    failures: input.failures,
+  };
+
+  const asked = await ask(deps, {
+    role: 'detective',
+    instructions: needsTools
+      ? `${INSTRUCTIONS} Read diffs with list_changed_files and read_diff when a diff is not in the data.`
+      : INSTRUCTIONS,
+    data,
+    ...(tools === undefined ? {} : { tools }),
+    maxTurns: needsTools ? 6 : 4,
+    parse: makeParser(aDiff.proofLines, bDiff.proofLines),
+  });
+
+  if (asked.value === null) {
+    return {
+      kind: 'unclear',
+      why: asked.problem === '' ? 'the detective could not answer' : asked.problem,
+      proof: [],
+    };
+  }
+  return asked.value;
+}

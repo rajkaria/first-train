@@ -1,0 +1,437 @@
+import { join } from 'node:path';
+import type { Context } from '../context.js';
+import { openMemory, pairKey } from '../crew/memory.js';
+import { resolveSha } from '../git/repo.js';
+import { gateBlameIssues, type GateIssue } from '../sonar/gate.js';
+import { blameCars } from './blame.js';
+import { trainBody, type RepairSummary } from './body.js';
+import type { CommitChecks } from './checks.js';
+import { couple, trainBranch, type Car, type Coupled } from './couple.js';
+import { locate, type Evidence, type Located } from './locate.js';
+import { againBranchName, emptyOnTop, makeProbe } from './probe.js';
+import { closePublished, type PublishDeps } from './publish.js';
+import { prove, type Proof } from './verify.js';
+
+export interface BoardInput {
+  baseSha: string;
+  baseChecks: CommitChecks;
+  cars: Car[];
+  repairs: RepairSummary[];
+  needsPerson: { id: string; reason: string }[];
+  maxTries?: number;
+  again?: boolean;
+}
+
+export type DroppedWhy =
+  | { kind: 'text'; files: string[] }
+  | { kind: 'stale'; failures: string[]; url: string }
+  | { kind: 'hidden-pair'; with: string; failures: string[]; runs: Evidence[] }
+  | { kind: 'crowd'; with: string[]; failures: string[] }
+  | { kind: 'gate'; issues: string[] };
+
+export interface Boarded {
+  outcome: 'ready' | 'not-ready' | 'empty';
+  reason: string;
+  train: Proof | null;
+  cars: Car[];
+  dropped: { car: Car; why: DroppedWhy }[];
+  flaky: string[];
+  tries: number;
+}
+
+type Memory = ReturnType<typeof openMemory>;
+
+interface State {
+  ctx: Context;
+  memory: Memory;
+  input: BoardInput;
+  baseSha: string;
+  dropped: { car: Car; why: DroppedWhy }[];
+  flaky: string[];
+  bumped: Coupled['bumped'];
+  tries: number;
+  lastProof: Proof | null;
+}
+
+type Action = { kind: 'retry'; cars: Car[] } | { kind: 'done'; result: Boarded };
+
+const TRAIN_BRANCH = /^first-train\/(?:[0-9a-f]{12}|again-\d+-[0-9a-f]{12})$/;
+
+function publishDeps(ctx: Context): PublishDeps {
+  return {
+    ledger: ctx.ledger,
+    github: ctx.github,
+    git: ctx.git,
+    repo: ctx.config.repo,
+    token: ctx.token,
+  };
+}
+
+function recordDrop(state: State, car: Car, why: DroppedWhy): void {
+  state.dropped.push({ car, why });
+  state.ctx.ledger.write('train.dropped', { id: car.id, why });
+}
+
+function finish(
+  state: State,
+  outcome: Boarded['outcome'],
+  reason: string,
+  train: Proof | null,
+  cars: Car[],
+): Boarded {
+  const ref = train ?? state.lastProof;
+  const ids = cars.map((car) => car.id);
+  state.ctx.ledger.write('train.done', {
+    outcome,
+    reason,
+    branch: ref?.branch ?? '',
+    sha: ref?.sha ?? '',
+    pull: ref?.pull ?? 0,
+    pullUrl: ref?.pullUrl ?? '',
+    ids,
+    tries: state.tries,
+  });
+  return {
+    outcome,
+    reason,
+    train,
+    cars,
+    dropped: state.dropped,
+    flaky: state.flaky,
+    tries: state.tries,
+  };
+}
+
+function done(state: State, outcome: Boarded['outcome'], reason: string, cars: Car[]): Action {
+  return { kind: 'done', result: finish(state, outcome, reason, null, cars) };
+}
+
+function knownStale(memory: Memory, baseSha: string, car: Car): DroppedWhy | null {
+  const verdict = memory.get(`solo:${baseSha}:${car.sha}`);
+  if (verdict === null || verdict.kind !== 'solo') return null;
+  const facts = verdict.facts;
+  const failures = Array.isArray(facts.failures)
+    ? facts.failures.filter((item): item is string => typeof item === 'string')
+    : [];
+  const url = typeof facts.url === 'string' ? facts.url : '';
+  return { kind: 'stale', failures, url };
+}
+
+function preDrop(state: State, cars: Car[]): Car[] {
+  const kept: Car[] = [];
+  for (const car of cars) {
+    const why = knownStale(state.memory, state.baseSha, car);
+    if (why === null) {
+      kept.push(car);
+      continue;
+    }
+    recordDrop(state, car, why);
+  }
+  return kept;
+}
+
+function trainTitle(cars: readonly Car[]): string {
+  const count = cars.reduce((sum, car) => sum + car.numbers.length, 0);
+  const word = count === 1 ? 'pull request' : 'pull requests';
+  return `First Train: ${count} ${word}, ready together`;
+}
+
+function bodyFor(state: State, cars: readonly Car[]): string {
+  return trainBody({
+    cars: [...cars],
+    bumped: state.bumped,
+    baseSha: state.baseSha,
+    repairs: state.input.repairs,
+    needsPerson: state.input.needsPerson,
+  });
+}
+
+function bumpAll(state: State, bumped: Coupled['bumped']): void {
+  for (const item of bumped) {
+    state.bumped.push(item);
+    recordDrop(state, item.car, { kind: 'text', files: item.files });
+  }
+}
+
+async function trainRefs(
+  state: State,
+  coupledSha: string,
+  cars: readonly Car[],
+): Promise<{ sha: string; branch: string }> {
+  if (state.input.again !== true) {
+    return { sha: coupledSha, branch: trainBranch(state.baseSha, cars) };
+  }
+  const sha = await emptyOnTop(state.ctx, coupledSha, 'First Train: train again 2');
+  return { sha, branch: againBranchName(state.baseSha, cars, 2) };
+}
+
+function redFailures(runs: readonly Evidence[]): string[] {
+  const failures: string[] = [];
+  for (const run of runs) {
+    if (run.light !== 'red') continue;
+    for (const failure of run.failures) {
+      if (!failures.includes(failure)) failures.push(failure);
+    }
+  }
+  return failures;
+}
+
+function redUrl(runs: readonly Evidence[]): string {
+  for (let index = runs.length - 1; index >= 0; index -= 1) {
+    const run = runs[index]!;
+    if (run.light === 'red') return run.url;
+  }
+  return runs[runs.length - 1]?.url ?? '';
+}
+
+async function reproveFlaky(
+  state: State,
+  cars: Car[],
+  proof: Proof,
+  located: Extract<Located, { kind: 'flaky' }>,
+): Promise<Action> {
+  for (const failure of redFailures(located.runs)) {
+    if (!state.flaky.includes(failure)) state.flaky.push(failure);
+  }
+  const again = state.input.again === true ? 5 : 3;
+  const sha = await emptyOnTop(state.ctx, proof.sha, `First Train: prove again ${again}`);
+  const branch = againBranchName(state.baseSha, cars, again);
+  state.ctx.ledger.write('train.built', {
+    try: state.tries,
+    branch,
+    sha,
+    ids: cars.map((car) => car.id),
+  });
+  const second = await prove(state.ctx, {
+    sha,
+    branch,
+    title: trainTitle(cars),
+    body: bodyFor(state, cars),
+    baseSha: state.baseSha,
+    baseChecks: state.input.baseChecks,
+  });
+  state.lastProof = second;
+  if (second.pull > 0) await closeOldTrains(state.ctx, second.branch);
+  if (second.ok) {
+    return {
+      kind: 'done',
+      result: finish(state, 'ready', 'The train is ready to merge.', second, cars),
+    };
+  }
+  const reason = second.reasons.length > 0 ? second.reasons.join('. ') : 'The train failed again.';
+  return done(state, 'not-ready', reason, cars);
+}
+
+async function handleNewFailures(
+  state: State,
+  cars: Car[],
+  proof: Proof,
+): Promise<Action> {
+  const probe = makeProbe(state.ctx, {
+    baseSha: state.baseSha,
+    baseChecks: state.input.baseChecks,
+    againOffset: state.input.again === true ? 2 : 0,
+  });
+  const located = await locate(cars, probe);
+  if (located.kind === 'unknown') {
+    return done(state, 'not-ready', 'The checks did not finish.', cars);
+  }
+  if (located.kind === 'flaky') return reproveFlaky(state, cars, proof, located);
+  if (located.kind === 'stale') {
+    const why: DroppedWhy = {
+      kind: 'stale',
+      failures: redFailures(located.runs),
+      url: redUrl(located.runs),
+    };
+    recordDrop(state, located.car, why);
+    state.memory.put({
+      key: `solo:${state.baseSha}:${located.car.sha}`,
+      run: state.ctx.ledger.run,
+      kind: 'solo',
+      outcome: 'stale',
+      facts: { baseSha: state.baseSha, carSha: located.car.sha, failures: why.failures, url: why.url },
+    });
+    return {
+      kind: 'retry',
+      cars: cars.filter((car) => car.id !== located.car.id),
+    };
+  }
+  if (located.kind === 'pair') {
+    const why: DroppedWhy = {
+      kind: 'hidden-pair',
+      with: located.a.id,
+      failures: redFailures(located.runs),
+      runs: located.runs,
+    };
+    recordDrop(state, located.b, why);
+    state.memory.put({
+      key: pairKey(located.a.sha, located.b.sha),
+      run: state.ctx.ledger.run,
+      kind: 'pair',
+      outcome: 'hidden-pair',
+      facts: {
+        baseSha: state.baseSha,
+        with: located.a.id,
+        car: located.b.id,
+        failures: why.failures,
+        runs: located.runs,
+      },
+    });
+    return {
+      kind: 'retry',
+      cars: cars.filter((car) => car.id !== located.b.id),
+    };
+  }
+  const crowd = located.cars;
+  const last = crowd[crowd.length - 1]!;
+  const why: DroppedWhy = {
+    kind: 'crowd',
+    with: crowd.slice(0, -1).map((car) => car.id),
+    failures: redFailures(located.runs),
+  };
+  recordDrop(state, last, why);
+  return { kind: 'retry', cars: cars.filter((car) => car.id !== last.id) };
+}
+
+async function handleGate(state: State, cars: Car[], proof: Proof): Promise<Action> {
+  const gateReason = proof.gate?.reason ?? 'The quality gate did not pass.';
+  if (state.ctx.gate === null) return done(state, 'not-ready', gateReason, cars);
+  let issues: GateIssue[] = [];
+  try {
+    issues = await gateBlameIssues(state.ctx.gate, { pullRequest: proof.pull });
+  } catch {
+    issues = [];
+  }
+  const blamed = await blameCars(state.ctx.git, {
+    baseSha: state.baseSha,
+    cars,
+    issues,
+  });
+  if (blamed.car === null) return done(state, 'not-ready', gateReason, cars);
+  recordDrop(state, blamed.car, { kind: 'gate', issues: blamed.issues });
+  return { kind: 'retry', cars: cars.filter((car) => car.id !== blamed.car!.id) };
+}
+
+async function step(state: State, cars: Car[]): Promise<Action> {
+  const coupled = await couple(state.ctx.git, { baseSha: state.baseSha, cars });
+  bumpAll(state, coupled.bumped);
+  const boarded = coupled.boarded;
+  if (boarded.length === 0) {
+    return { kind: 'done', result: finish(state, 'empty', 'No car is left to board.', null, []) };
+  }
+  const refs = await trainRefs(state, coupled.sha, boarded);
+  state.ctx.ledger.write('train.built', {
+    try: state.tries,
+    branch: refs.branch,
+    sha: refs.sha,
+    ids: boarded.map((car) => car.id),
+  });
+  const proof = await prove(state.ctx, {
+    sha: refs.sha,
+    branch: refs.branch,
+    title: trainTitle(boarded),
+    body: bodyFor(state, boarded),
+    baseSha: state.baseSha,
+    baseChecks: state.input.baseChecks,
+  });
+  state.lastProof = proof;
+  if (proof.pull > 0) await closeOldTrains(state.ctx, proof.branch);
+  if (proof.ok) {
+    return {
+      kind: 'done',
+      result: finish(state, 'ready', 'The train is ready to merge.', proof, boarded),
+    };
+  }
+  if (!proof.checks.finished || proof.verdict.unfinished.length > 0) {
+    return done(state, 'not-ready', 'The checks did not finish.', boarded);
+  }
+  if (proof.verdict.newFailures.length > 0) {
+    return handleNewFailures(state, boarded, proof);
+  }
+  if (proof.gate !== null && proof.gate.state === 'failed') {
+    return handleGate(state, boarded, proof);
+  }
+  const reason =
+    proof.gate?.reason ?? (proof.reasons.length > 0 ? proof.reasons.join('. ') : 'The train is not ready.');
+  return done(state, 'not-ready', reason, boarded);
+}
+
+export async function board(
+  ctx: Context,
+  input: BoardInput,
+  memory?: Memory,
+): Promise<Boarded> {
+  const baseSha = await resolveSha(ctx.git, input.baseSha);
+  const state: State = {
+    ctx,
+    memory: memory ?? openMemory(join(ctx.runDir, '..', 'memory.jsonl')),
+    input,
+    baseSha,
+    dropped: [],
+    flaky: [],
+    bumped: [],
+    tries: 0,
+    lastProof: null,
+  };
+  const maxTries = input.maxTries ?? 4;
+  let cars = preDrop(state, [...input.cars]);
+  while (state.tries < maxTries) {
+    state.tries += 1;
+    const action = await step(state, cars);
+    if (action.kind === 'done') return action.result;
+    cars = action.cars;
+  }
+  return finish(
+    state,
+    'not-ready',
+    `The train was still not ready after ${maxTries} tries.`,
+    null,
+    cars,
+  );
+}
+
+export async function closeOldTrains(ctx: Context, keepBranch: string): Promise<void> {
+  const opened = new Map<string, number>();
+  const numbers = new Map<string, number>();
+  const built = new Set<string>();
+  for (const entry of ctx.ledger.entries()) {
+    if (
+      (entry.kind === 'train.built' || entry.kind === 'train.done') &&
+      typeof entry.branch === 'string' &&
+      entry.branch !== ''
+    ) {
+      built.add(entry.branch);
+    }
+    if (
+      (entry.kind === 'checks.done' || entry.kind === 'train.done') &&
+      typeof entry.branch === 'string' &&
+      typeof entry.pull === 'number' &&
+      entry.pull > 0
+    ) {
+      numbers.set(entry.branch, entry.pull);
+    }
+    if (entry.kind === 'effect.done') {
+      const result = entry.result as Record<string, unknown> | undefined;
+      if (
+        result !== undefined &&
+        result !== null &&
+        typeof result.headRef === 'string' &&
+        typeof result.number === 'number'
+      ) {
+        opened.set(result.headRef, result.number);
+      }
+    }
+  }
+  const deps = publishDeps(ctx);
+  for (const branch of built) {
+    if (branch === keepBranch || !TRAIN_BRANCH.test(branch)) continue;
+    const number = opened.get(branch) ?? numbers.get(branch);
+    if (number === undefined || number <= 0) continue;
+    await closePublished(deps, {
+      number,
+      branch,
+      why: 'A newer train replaces this one.',
+      base: ctx.config.base,
+    });
+  }
+}

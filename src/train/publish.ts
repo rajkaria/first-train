@@ -120,7 +120,7 @@ export async function publishPull(
 
 export async function closePublished(
   deps: PublishDeps,
-  input: { number: number; branch: string; why: string },
+  input: { number: number; branch: string; why: string; base: string },
 ): Promise<void> {
   guardBranch(input.branch);
   const why = hideSecrets(input.why, deps.token);
@@ -130,7 +130,7 @@ export async function closePublished(
     what: `close pull request ${input.number} for ${input.branch}`,
     facts: { repo: deps.repo, branch: input.branch, number: input.number, why },
     find: async () => {
-      const pull = await deps.github.findPull(deps.repo, input.branch, 'main');
+      const pull = await deps.github.findPull(deps.repo, input.branch, input.base);
       if (pull === null) return { number: input.number };
       if (pull.number !== input.number) {
         throw new Error(
