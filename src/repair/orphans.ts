@@ -1,8 +1,9 @@
-import { readdir, readFile, rm, unlink } from 'node:fs/promises';
+import { readdir, readFile, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
 import type { Ledger } from '../ledger/ledger.js';
 import { run } from '../util/run.js';
+import { removeTempDir as removeTempFolder } from '../util/temp.js';
 
 const TEMP_PREFIX = 'first-train-repair-';
 const TERM_GRACE_MS = 5000;
@@ -114,7 +115,7 @@ async function removeTempDir(dir: string): Promise<void> {
   const target = resolve(dir);
   if (target === root || !target.startsWith(`${root}${sep}`)) return;
   if (!basename(target).startsWith(TEMP_PREFIX)) return;
-  await rm(target, { recursive: true, force: true });
+  await removeTempFolder(target);
 }
 
 async function childFiles(runDir: string): Promise<string[]> {

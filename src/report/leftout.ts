@@ -37,6 +37,9 @@ function classify(reason: string, base: string): Kind {
   if (lower.includes('could not be fetched')) {
     return { key: 'fetch-failed', label: 'Could not be fetched', open: false };
   }
+  if (lower === 'changes .github/') {
+    return { key: 'workflows', label: 'Changes the workflows, a person must merge it', open: false };
+  }
   if (lower.includes('quality gate') || lower.startsWith('it was left out')) {
     return { key: 'gate', label: 'Quality gate', open: true };
   }

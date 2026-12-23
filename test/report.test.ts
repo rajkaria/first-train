@@ -257,6 +257,39 @@ describe('morning report', () => {
     }
   });
 
+  it('labels pull requests that change the workflows under Left out', () => {
+    const entries = [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', {
+        repo: 'owner/repo',
+        baseSha: 'base',
+        open: 2,
+        read: 2,
+        ready: [{ number: 1, title: 'Source change' }],
+        notReady: [{ number: 2, reason: 'changes .github/', title: 'Workflow change' }],
+        clashes: [],
+      }),
+      entry(3, '2024-01-01T22:02:00.000Z', 'round.done', {
+        outcome: 'ready',
+        branch: '',
+        sha: '',
+        pull: 0,
+        pullUrl: '',
+        ids: ['1'],
+        dropped: [],
+        repaired: [],
+        needsPerson: [],
+        left: 0,
+      }),
+    ];
+    const facts = readFacts(entries, { queue: 'owner/repo', repo: 'owner/repo' });
+    const words = { headline: 'The morning report', text: 'Work went on.' };
+    const md = renderMarkdown(facts, words);
+    const html = renderHtml(facts, words);
+    expect(md).toContain('Changes the workflows, a person must merge it');
+    expect(html).toContain('Changes the workflows, a person must merge it');
+  });
+
   it('states clock gaps, soft clashes and the gate reason for a left out car', () => {
     const entries = [
       entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),

@@ -4,6 +4,7 @@ import { fetchBase, fetchPull } from '../queue/fetch.js';
 import { mapClashes } from '../queue/map.js';
 import { sortQueue } from '../queue/scout.js';
 import { selectTrain } from '../queue/select.js';
+import { filterWorkflowChanges } from '../queue/workflows.js';
 import type { PullRequest } from '../types.js';
 import { emptyState, type RoundSnapshot, type RoundState } from './round-model.js';
 
@@ -56,7 +57,7 @@ async function holdShas(ctx: Context, baseSha: string, pulls: readonly PullReque
 function lookNumbers(
   open: number,
   read: number,
-  fetched: readonly PullRequest[],
+  ready: readonly PullRequest[],
   notReady: readonly { number: number; reason: string }[],
   clashesWithBase: readonly number[],
   pairsTested: number,
@@ -66,7 +67,7 @@ function lookNumbers(
   return {
     open,
     read,
-    ready: fetched.length,
+    ready: ready.length,
     notReady: notReady.length,
     clashesWithBase: clashesWithBase.length,
     pairsTested,
@@ -95,27 +96,29 @@ export async function lookStep(
     baseRepo: ctx.config.repo,
   });
   const { fetched, failed } = await fetchReady(ctx, split.ready);
-  await holdShas(ctx, baseSha, fetched);
+  const checked = await filterWorkflowChanges(ctx.git, baseSha, fetched);
+  const ready = checked.ready;
+  await holdShas(ctx, baseSha, ready);
   const titles = new Map(pulls.map((pull) => [pull.number, pull.title]));
-  const notReady = [...split.notReady, ...failed]
+  const notReady = [...split.notReady, ...failed, ...checked.blocked]
     .map((item) => ({ ...item, title: titles.get(item.number) ?? '' }))
     .sort((a, b) => a.number - b.number);
   const map = await mapClashes({
     repo: ctx.git,
     baseSha,
-    cars: fetched.map((pull) => ({ number: pull.number, sha: pull.headSha })),
+    cars: ready.map((pull) => ({ number: pull.number, sha: pull.headSha })),
     concurrency: 4,
     runId: ctx.ledger.run,
   });
   const withBase = new Set(map.clashesWithBase.map((item) => item.number));
-  const candidates = fetched.filter((pull) => !withBase.has(pull.number));
+  const candidates = ready.filter((pull) => !withBase.has(pull.number));
   const train = selectTrain(candidates, map.clashes, ctx.config.maxCars);
-  const heads = headsOf(fetched);
+  const heads = headsOf(ready);
   const clashesWithBase = map.clashesWithBase.map((item) => item.number);
   const numbers = lookNumbers(
     total,
     pulls.length,
-    fetched,
+    ready,
     notReady,
     clashesWithBase,
     map.pairsTested,
@@ -131,8 +134,8 @@ export async function lookStep(
     heads,
     open: total,
     read: pulls.length,
-    ready: fetched.length,
-    pulls: fetched.map((pull) => ({
+    ready: ready.length,
+    pulls: ready.map((pull) => ({
       number: pull.number,
       title: pull.title,
       author: pull.author,
@@ -162,7 +165,7 @@ export async function lookStep(
     heads,
     open: total,
     read: pulls.length,
-    ready: fetched,
+    ready,
     notReady,
     clashesWithBase,
     pairsTested: map.pairsTested,

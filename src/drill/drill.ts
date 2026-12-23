@@ -1,10 +1,11 @@
-import { existsSync, rmSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ChildProcess } from 'node:child_process';
 import { readLedger } from '../ledger/ledger.js';
+import { removeTempDir } from '../util/temp.js';
 import { runChild } from './child-runner.js';
 import { compareDrill, type ComparisonLine } from './compare.js';
 import { OFFLINE_LINE, renderLines, verdictText, type KillRow } from './output.js';
@@ -174,8 +175,7 @@ export async function runDrill(options: DrillOptions = {}): Promise<DrillResult>
   const keep = options.keep === true;
   const onSigint = (): void => {
     activeChild?.kill('SIGKILL');
-    rmSync(root, { recursive: true, force: true });
-    process.exit(130);
+    void removeTempDir(root).finally(() => process.exit(130));
   };
   process.on('SIGINT', onSigint);
   try {
@@ -216,6 +216,6 @@ export async function runDrill(options: DrillOptions = {}): Promise<DrillResult>
     return result;
   } finally {
     process.removeListener('SIGINT', onSigint);
-    if (!keep) await rm(root, { recursive: true, force: true }).catch(() => undefined);
+    if (!keep) await removeTempDir(root);
   }
 }

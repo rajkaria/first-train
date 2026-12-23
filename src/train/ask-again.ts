@@ -94,10 +94,10 @@ export async function resolveAsked(ctx: Context, branch: string, sha: string): P
 
 export async function askAgain(
   ctx: Context,
-  input: { branch: string; old: string },
+  input: { branch: string; old: string; baseSha: string },
 ): Promise<{ sha: string; replace: string }> {
   const next = await emptyOnTop(ctx, input.old, ASK_AGAIN_MESSAGE);
   writeAsked(ctx.ledger, input.branch, input.old, next);
-  await publishBranch(publishDeps(ctx), { branch: input.branch, sha: next, replace: input.old });
+  await publishBranch(publishDeps(ctx), { branch: input.branch, sha: next, baseSha: input.baseSha, replace: input.old });
   return { sha: next, replace: input.old };
 }

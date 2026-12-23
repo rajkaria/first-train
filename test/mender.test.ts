@@ -196,6 +196,7 @@ describe('mend', () => {
     });
     expect(result.outcome).toBe('failed');
     expect(result.retryable).toBe(true);
+    expect(result.timedOut).toBe(true);
     const pid = Number(await readFile(pidFile, 'utf8'));
     let alive = true;
     for (let i = 0; i < 50 && alive; i += 1) {
@@ -208,6 +209,14 @@ describe('mend', () => {
     }
     expect(alive).toBe(false);
   }, 30_000);
+
+  it('marks exit 143 as running out of time, not a partial answer', async () => {
+    const { result } = await runMend(fakeBody({ exit: 143, answer: "I'll start by locating the conflict markers" }));
+    expect(result.outcome).toBe('failed');
+    expect(result.retryable).toBe(true);
+    expect(result.timedOut).toBe(true);
+    expect(result.exit).toBe(143);
+  });
 
   it('marks exit 75 as a retryable connection failure', async () => {
     const { result } = await runMend(fakeBody({ exit: 75 }));

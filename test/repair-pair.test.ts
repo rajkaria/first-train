@@ -297,6 +297,8 @@ interface FakeMendStep {
   answer?: string;
   usd?: number;
   seconds?: number;
+  exit?: number;
+  timedOut?: boolean;
   tools?: Record<string, number>;
   exitClassification?: string;
   sessionRefused?: boolean;
@@ -324,8 +326,9 @@ function makeMender(behavior: (attempt: number) => FakeMendStep): FakeMend {
       usd: step.usd ?? 0.01,
       seconds: step.seconds ?? 1,
       model: 'deepseek',
-      exit: 0,
+      exit: step.exit ?? 0,
       tools: step.tools ?? { calls: 1, successes: 1, errors: 0, denials: 0 },
+      ...(step.timedOut === undefined ? {} : { timedOut: step.timedOut }),
       ...(step.exitClassification === undefined ? {} : { exitClassification: step.exitClassification }),
       ...(step.sessionRefused === undefined ? {} : { sessionRefused: step.sessionRefused }),
     };
@@ -440,7 +443,7 @@ describe('repairPair', () => {
     expect(result.attempts).toHaveLength(2);
     expect(result.attempts[0]?.findings.some((finding) => finding.rule === 'lost-test-line')).toBe(true);
     expect(mender.inputs[0]?.timeoutMs).toBe(10 * 60 * 1000);
-    expect(mender.inputs[1]?.timeoutMs).toBe(8 * 60 * 1000);
+    expect(mender.inputs[1]?.timeoutMs).toBe(10 * 60 * 1000);
   });
 
   it('goes to a person with the findings when both attempts are refused', async () => {
@@ -602,6 +605,34 @@ describe('repairPair', () => {
       findings: [],
     });
     expect(String(entry?.answer)).toHaveLength(500);
+  });
+
+  it('says when Tirion ran out of time and does not try a second attempt in the same round', async () => {
+    const clash = await contentClash();
+    const mender = makeMender(() => ({
+      outcome: 'failed',
+      retryable: true,
+      exit: 143,
+      seconds: 284,
+      answer: "I'll start by locating the conflict markers",
+      usd: 0.4,
+    }));
+    const { ctx } = await buildContext(clash, { mend: mender });
+
+    const result = await repairPair(ctx, {
+      baseSha: clash.baseSha,
+      baseChecks: passedBaseChecks(clash.baseSha),
+      a: clash.a,
+      b: clash.b,
+    });
+
+    expect(result.outcome).toBe('failed');
+    expect(result.retryable).toBe(true);
+    expect(result.reason).toBe('Tirion ran out of time after 284 seconds.');
+    expect(result.reason).not.toContain('conflict markers');
+    expect(mender.calls()).toBe(1);
+    const interrupted = ctx.ledger.entries().find((entry) => entry.kind === 'repair.interrupted');
+    expect(interrupted).toMatchObject({ id: '1704+1756', attempt: 1, exit: 143, seconds: 284, usd: 0.4 });
   });
 
   it('returns a retryable failure, logs the cost, and tries again on a later call', async () => {

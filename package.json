@@ -1,6 +1,6 @@
 {
   "name": "first-train",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A night crew that works out which open pull requests can land together, repairs the clashes, and leaves one checked branch to merge in the morning.",
   "license": "MIT",
   "author": "Raj Karia",

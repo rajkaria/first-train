@@ -1,6 +1,6 @@
 import type { OpenPull } from '../github/client.js';
 import type { GitHub } from '../github/client.js';
-import type { Repo } from '../git/repo.js';
+import { resolveSha, type Repo } from '../git/repo.js';
 import { effect } from '../ledger/effects.js';
 import type { Ledger } from '../ledger/ledger.js';
 import { quietForGitHub, repoFromAddress } from '../util/text.js';
@@ -81,9 +81,32 @@ export async function fetchBranch(deps: PublishDeps, branch: string): Promise<vo
   }
 }
 
+async function workflowTreeId(repo: Repo, commit: string): Promise<string> {
+  const result = await repo.git(['rev-parse', '--verify', `${commit}:.github`], { okCodes: [0, 128] });
+  return result.code === 0 ? result.stdout.trim() : 'missing';
+}
+
+async function assertWorkflowsUnchanged(deps: PublishDeps, input: { branch: string; sha: string; baseSha: string }): Promise<void> {
+  let headTree: string;
+  let baseTree: string;
+  try {
+    const head = await resolveSha(deps.git, input.sha);
+    const base = await resolveSha(deps.git, input.baseSha);
+    headTree = await workflowTreeId(deps.git, head);
+    baseTree = await workflowTreeId(deps.git, base);
+  } catch (err) {
+    throw pushError(err, deps.token, input.branch);
+  }
+  if (headTree !== baseTree) {
+    throw new Error(
+      `refusing to push ${input.branch}: ${input.sha} changes .github/ from the base commit ${input.baseSha}. A person must merge workflow changes. Nothing was pushed.`,
+    );
+  }
+}
+
 export async function publishBranch(
   deps: PublishDeps,
-  input: { branch: string; sha: string; replace?: string },
+  input: { branch: string; sha: string; baseSha: string; replace?: string },
 ): Promise<{ branch: string; sha: string }> {
   guardBranch(input.branch);
   const url = guardPushUrl(deps);
@@ -92,7 +115,7 @@ export async function publishBranch(
   return effect(deps.ledger, {
     key: `${deps.repo}:push:${input.branch}:${input.sha}`,
     what: `push ${input.sha} to ${input.branch}`,
-    facts: { repo: deps.repo, branch: input.branch, sha: input.sha },
+    facts: { repo: deps.repo, branch: input.branch, sha: input.sha, baseSha: input.baseSha },
     find: async () => {
       const existing = await deps.github.branchSha(deps.repo, input.branch);
       if (existing === null) return null;
@@ -106,6 +129,7 @@ export async function publishBranch(
       return result;
     },
     act: async () => {
+      await assertWorkflowsUnchanged(deps, input);
       try {
         await deps.git.git(['push', url, `${input.sha}:refs/heads/${input.branch}`], {
           env: gitAuthEnv(deps.token),

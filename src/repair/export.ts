@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { TextDecoder } from 'node:util';
 import type { Repo } from '../git/repo.js';
+import { removeTempDir } from '../util/temp.js';
 import { byText } from '../util/text.js';
 
 const MAX_TEXT_BYTES = 2 * 1024 * 1024;
@@ -53,7 +54,7 @@ async function withTempIndex<T>(
   try {
     return await work({ GIT_INDEX_FILE: join(dir, 'index') });
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await removeTempDir(dir);
   }
 }
 
@@ -71,7 +72,7 @@ async function removeInstructions(dir: string): Promise<void> {
 
 export async function exportTree(repo: Repo, tree: string, dir: string): Promise<void> {
   const target = resolve(dir);
-  await rm(target, { recursive: true, force: true });
+  await removeTempDir(target);
   await mkdir(target, { recursive: true });
 
   await withTempIndex(async (env) => {

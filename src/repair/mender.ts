@@ -9,6 +9,7 @@ import {
   LocalSandbox,
   createShellSubagentProfile,
 } from '@future-agi/omega-core';
+import { removeTempDir } from '../util/temp.js';
 import { DENIED_TOOLS } from './launch-tools.js';
 
 export interface MendInput {
@@ -36,6 +37,7 @@ export interface MendResult {
   tools: Record<string, number>;
   exitClassification?: string;
   sessionRefused?: boolean;
+  timedOut?: boolean;
 }
 
 const INSTALL_PAGE = 'https://github.com/tirioncode/tirion';
@@ -269,7 +271,7 @@ export async function mend(input: MendInput): Promise<MendResult> {
   } finally {
     const secrets = [...Object.values(input.modelKeys), input.githubToken ?? ''].filter((item) => item !== '');
     sessionRefused = await keepSessionExport(rawSession, input.sessionFile, secrets);
-    await rm(tirionHome, { recursive: true, force: true });
+    await removeTempDir(tirionHome);
   }
 
   let parsed: unknown = {};
@@ -285,12 +287,13 @@ export async function mend(input: MendInput): Promise<MendResult> {
   const tools = readTools((parsed as { tools?: unknown }).tools);
   const exitClassification = readExitClassification(parsed);
 
+  const ranOutOfTime = timedOut || exit === 143;
   let outcome: MendResult['outcome'];
   let retryable: boolean;
   if (exitClassification === 'permission_fail') {
     outcome = 'failed';
     retryable = false;
-  } else if (timedOut || exit === 143) {
+  } else if (ranOutOfTime) {
     outcome = 'failed';
     retryable = true;
   } else if (exit === 75) {
@@ -315,5 +318,6 @@ export async function mend(input: MendInput): Promise<MendResult> {
     tools,
     exitClassification,
     sessionRefused,
+    timedOut: ranOutOfTime,
   };
 }

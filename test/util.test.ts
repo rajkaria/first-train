@@ -1,5 +1,10 @@
+import { chmod, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { pool } from '../src/util/pool.js';
+import { removeTempDir } from '../src/util/temp.js';
 import { RunError, run } from '../src/util/run.js';
 import { quietForGitHub, repoFromAddress, shortHash, shorten } from '../src/util/text.js';
 
@@ -102,6 +107,31 @@ describe('pool', () => {
       }),
     ).rejects.toBe(error);
     expect(started).toEqual([0, 1]);
+  });
+});
+
+describe('removeTempDir', () => {
+  it('removes a temp folder with nested files', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'first-train-temp-helper-'));
+    await mkdir(join(dir, 'nested'));
+    await writeFile(join(dir, 'nested', 'file.txt'), 'x');
+    await removeTempDir(dir);
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it('never throws when a temp folder cannot be removed', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'first-train-temp-helper-'));
+    const locked = join(root, 'locked');
+    await mkdir(locked);
+    await writeFile(join(locked, 'file.txt'), 'x');
+    await chmod(root, 0o500);
+    try {
+      await expect(removeTempDir(locked)).resolves.toBeUndefined();
+      await expect(removeTempDir(join(root, 'missing'))).resolves.toBeUndefined();
+    } finally {
+      await chmod(root, 0o700);
+      await removeTempDir(root);
+    }
   });
 });
 

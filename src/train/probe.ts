@@ -94,7 +94,7 @@ export function makeProbe(
     if (cached !== null) return resultFromChecks(input.baseChecks, cached);
 
     const branch = tryBranchName(input.baseSha, cars, number, runId);
-    await publishBranch(publishDeps(ctx), { branch, sha });
+    await publishBranch(publishDeps(ctx), { branch, sha, baseSha: input.baseSha });
     const checks = await waitForChecks(checkDeps(ctx), sha, {
       timeoutMs: (ctx.config.checkMinutes + CHECKS_SLACK_MINUTES) * 60_000,
     });

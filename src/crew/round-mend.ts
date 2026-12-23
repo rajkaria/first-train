@@ -94,12 +94,13 @@ function baseEntry(pair: PairCandidate, result: PairResult, kind: string): MendE
 
 async function crossRun(
   ctx: Context,
+  baseSha: string,
   baseChecks: NonNullable<RoundState['baseChecks']>,
 ): Promise<(sha: string, name: string) => Promise<{ light: 'green' | 'red' | 'unknown'; url: string; newFailures: string[] }>> {
   return async (sha, name) => {
     await publishBranch(
       { ledger: ctx.ledger, github: ctx.github, git: ctx.git, repo: ctx.config.repo, token: ctx.token },
-      { branch: name, sha },
+      { branch: name, sha, baseSha },
     );
     const checks = await waitForChecks(
       { github: ctx.github, repo: ctx.config.repo, config: ctx.config },
@@ -144,7 +145,7 @@ async function detectiveNoRepair(
         a: { number: pair.a, title: pair.aTitle, sha: pair.aSha },
         b: { number: pair.b, title: pair.bTitle, sha: pair.bSha },
         runId: ctx.ledger.run,
-        run: await crossRun(ctx, state.baseChecks),
+        run: await crossRun(ctx, state.baseSha, state.baseChecks),
       });
       cross = crossSentence(results);
     } catch (error) {

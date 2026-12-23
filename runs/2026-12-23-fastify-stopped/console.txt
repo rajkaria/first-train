@@ -1,0 +1,76 @@
+Keeping the Mac awake with caffeinate.
+09:18:02 Night started until 11:30:00.
+09:20:10 Looked at the queue: 82 ready, 33 clashes.
+09:20:10 effect.intent
+09:20:13 effect.done
+09:21:37 checks.done
+09:22:22 Agent dispatcher asked, $0.00.
+09:22:23 effect.intent
+09:22:39 Agent detective asked, $0.00.
+09:22:40 effect.intent
+09:23:02 Alive: mend, 300 seconds.
+09:24:49 effect.failed
+09:24:49 Round failed: ENOTEMPTY: directory not empty, rmdir '/var/folders/h2/6sglbb193fj0pnyn081_v2cm0000gn/T/first-train-tirion-home-kBgzzu/telemetry'
+09:25:11 effect.done
+09:25:11 repair.attempt
+09:25:12 effect.intent
+09:25:14 effect.done
+09:25:14 effect.intent
+09:25:17 effect.done
+09:25:50 effect.intent
+09:26:24 checks.done
+09:26:24 gate.done
+09:26:24 repair.refused
+09:26:24 effect.intent
+09:28:02 Alive: mend, 600 seconds.
+09:30:35 effect.done
+09:30:35 repair.attempt
+09:30:35 Pair 7219+7284 failed.
+09:30:42 Agent detective asked, $0.00.
+09:30:42 effect.intent
+09:30:45 effect.done
+09:31:04 effect.done
+09:31:04 repair.attempt
+09:31:04 Pair 7108+7168 failed.
+09:31:35 Agent detective asked, $0.00.
+09:31:36 effect.intent
+09:32:10 checks.done
+09:32:10 effect.intent
+09:32:13 effect.done
+09:32:43 effect.done
+09:32:43 repair.attempt
+09:32:44 effect.intent
+09:32:47 effect.done
+09:32:47 effect.intent
+09:32:49 effect.done
+09:33:02 Alive: mend, 900 seconds.
+09:33:16 checks.done
+09:34:16 checks.done
+09:34:16 gate.done
+09:34:17 gate.blamed
+09:34:17 Pair 7139+7362 needs-person.
+09:34:30 train.dropped
+09:34:34 train.built
+09:34:34 effect.intent
+09:34:37 effect.failed
+09:34:38 Round failed: push to first-train/23dada315c5c failed: git -c core.hooksPath=/dev/null -c gc.auto=0 -c maintenance.auto=false -C /Users/rajkaria/.cache/first-train/fastify__fastify.git push https://github.com/rajkaria/fastify.git 00e475d51e4ee094c426dd4820b30bf6a884d6bc:refs/heads/first-train/23dada315c5c exited with code 1: To https://github.com/rajkaria/fastify.git
+ ! [remote rejected]   00e475d51e4ee094c426dd4820b30bf6a884d6bc -> first-train/23dada315c5c (refusing to allow a Personal Access Token to create or update workflow `.github/workflows/http3-example.yml` without `workflow` scope)
+error: failed to push some refs to 'https://github.com/rajkaria/fastify.git'
+. Check the repository access and run again.
+09:36:44 train.dropped
+09:36:48 effect.intent
+09:36:51 effect.failed
+09:36:51 Round failed: push to first-train/23dada315c5c failed: git -c core.hooksPath=/dev/null -c gc.auto=0 -c maintenance.auto=false -C /Users/rajkaria/.cache/first-train/fastify__fastify.git push https://github.com/rajkaria/fastify.git 00e475d51e4ee094c426dd4820b30bf6a884d6bc:refs/heads/first-train/23dada315c5c exited with code 1: To https://github.com/rajkaria/fastify.git
+ ! [remote rejected]   00e475d51e4ee094c426dd4820b30bf6a884d6bc -> first-train/23dada315c5c (refusing to allow a Personal Access Token to create or update workflow `.github/workflows/http3-example.yml` without `workflow` scope)
+error: failed to push some refs to 'https://github.com/rajkaria/fastify.git'
+. Check the repository access and run again.
+09:38:02 Alive: backoff, 1200 seconds.
+09:40:57 train.dropped
+09:41:01 effect.intent
+09:41:04 effect.failed
+09:41:04 Round failed: push to first-train/23dada315c5c failed: git -c core.hooksPath=/dev/null -c gc.auto=0 -c maintenance.auto=false -C /Users/rajkaria/.cache/first-train/fastify__fastify.git push https://github.com/rajkaria/fastify.git 00e475d51e4ee094c426dd4820b30bf6a884d6bc:refs/heads/first-train/23dada315c5c exited with code 1: To https://github.com/rajkaria/fastify.git
+ ! [remote rejected]   00e475d51e4ee094c426dd4820b30bf6a884d6bc -> first-train/23dada315c5c (refusing to allow a Personal Access Token to create or update workflow `.github/workflows/http3-example.yml` without `workflow` scope)
+error: failed to push some refs to 'https://github.com/rajkaria/fastify.git'
+. Check the repository access and run again.
+09:43:02 Alive: backoff, 1500 seconds.
+09:47:56 Night stopped on a signal.

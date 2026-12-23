@@ -67,7 +67,7 @@ export async function baseline(ctx: Context, baseSha: string): Promise<CommitChe
   if (stored !== undefined && stored.finished) return stored;
 
   const branch = `first-train/base-${shortHash(sha)}`;
-  await publishBranch(publishDeps(ctx), { branch, sha });
+  await publishBranch(publishDeps(ctx), { branch, sha, baseSha: sha });
   const checks = await waitForChecks(checkDeps(ctx), sha, {
     timeoutMs: (ctx.config.checkMinutes + CHECKS_SLACK_MINUTES) * 60_000,
   });
@@ -108,7 +108,7 @@ interface Waited {
 
 async function waitFor(
   ctx: Context,
-  input: { branch: string; pull: number; sha: string; asked: boolean },
+  input: { branch: string; pull: number; sha: string; baseSha: string; asked: boolean },
 ): Promise<Waited> {
   if (gateDeps(ctx) === null) {
     const checks = await waitForChecks(checkDeps(ctx), input.sha, {
@@ -190,6 +190,7 @@ export async function prove(
     await publishBranch(publishDeps(ctx), {
       branch: input.branch,
       sha,
+      baseSha: input.baseSha,
       ...(replace === undefined ? {} : { replace }),
     });
     const pull = await publishPull(publishDeps(ctx), {
@@ -202,6 +203,7 @@ export async function prove(
       branch: input.branch,
       pull: pull.number,
       sha,
+      baseSha: input.baseSha,
       asked: resolved.asked,
     });
     storeProof(ctx, { branch: input.branch, pull: pull.number, pullUrl: pull.url }, waited);

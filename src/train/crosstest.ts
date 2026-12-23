@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { commitMerge, testMerge } from '../git/merge.js';
@@ -6,6 +6,7 @@ import { resolveSha, type Repo } from '../git/repo.js';
 import { isTestFile } from '../repair/inspect.js';
 import type { Side } from '../repair/clash.js';
 import { byText, shortHash } from '../util/text.js';
+import { removeTempDir } from '../util/temp.js';
 import type { Light } from './locate.js';
 
 const SHA_PATTERN = /^[0-9a-f]{40}$/;
@@ -80,7 +81,7 @@ async function treeWithFiles(
     const written = await repo.git(['write-tree'], { env });
     return written.stdout.trim();
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await removeTempDir(dir);
   }
 }
 

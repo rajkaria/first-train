@@ -7,6 +7,7 @@ import { fetchBase, fetchPull } from './fetch.js';
 import { mapClashes } from './map.js';
 import { sortQueue } from './scout.js';
 import { selectTrain } from './select.js';
+import { filterWorkflowChanges } from './workflows.js';
 
 export interface ScanOptions {
   repo: string;
@@ -68,18 +69,19 @@ export async function scan(options: ScanOptions): Promise<ScanResult> {
     }
   }
   fetched.sort((a, b) => a.number - b.number);
-  const notReady = [...split.notReady, ...failed].sort((a, b) => a.number - b.number);
+  const checked = await filterWorkflowChanges(mirror, baseSha, fetched);
+  const notReady = [...split.notReady, ...failed, ...checked.blocked].sort((a, b) => a.number - b.number);
 
   onStep('Testing pull request pairs');
   const map = await mapClashes({
     repo: mirror,
     baseSha,
-    cars: fetched.map((pull) => ({ number: pull.number, sha: pull.headSha })),
+    cars: checked.ready.map((pull) => ({ number: pull.number, sha: pull.headSha })),
     onProgress: (done, tested) => onStep(`Tested ${done} of ${tested} pairs`),
   });
 
   const withBase = new Set(map.clashesWithBase.map((item) => item.number));
-  const candidates = fetched.filter((pull) => !withBase.has(pull.number));
+  const candidates = checked.ready.filter((pull) => !withBase.has(pull.number));
   const hard = map.clashes.filter((clash) => clash.soft !== true);
   const train = selectTrain(candidates, hard, options.maxCars);
 
@@ -90,7 +92,7 @@ export async function scan(options: ScanOptions): Promise<ScanResult> {
     scannedAt: (options.now ?? (() => new Date()))().toISOString(),
     open: total,
     read: pulls.length,
-    ready: fetched,
+    ready: checked.ready,
     notReady,
     clashesWithBase: map.clashesWithBase.map((item) => item.number),
     pairsTested: map.pairsTested,

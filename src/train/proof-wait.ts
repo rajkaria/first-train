@@ -8,6 +8,7 @@ export interface ProofWaitInput {
   branch: string;
   pull: number;
   sha: string;
+  baseSha: string;
   asked: boolean;
 }
 
@@ -90,7 +91,7 @@ export async function waitForProof(ctx: Context, input: ProofWaitInput): Promise
     const t = now();
     if (state.gate.state === 'waiting' && state.gateDeadline <= t) state.gate = timedOut(state.gate);
     if (shouldAsk(state, t, openedAt)) {
-      const rotated = await askAgain(ctx, { branch: input.branch, old: state.sha });
+      const rotated = await askAgain(ctx, { branch: input.branch, old: state.sha, baseSha: input.baseSha });
       state.sha = rotated.sha;
       state.asked = true;
       state.gateDeadline = t + SECOND_GATE_MS;

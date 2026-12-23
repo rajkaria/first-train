@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gateKey, openMemory } from '../crew/memory.js';
@@ -15,6 +15,7 @@ import { blameCars, formatIssue, type BlamedCar } from '../train/blame.js';
 import { duplicationLimit, gateBlameIssues, type Gate, type GateIssue } from '../sonar/gate.js';
 import type { CommitChecks } from '../train/checks.js';
 import { replaceSideNames, shortHash } from '../util/text.js';
+import { removeTempDir } from '../util/temp.js';
 import { openClash, readBlob, type ClashCase, type ClashFile, type Side } from './clash.js';
 import { exportTree, readBack, writeTree } from './export.js';
 import { inspectRepair, type Finding, type Inspection, type Reader } from './inspect.js';
@@ -46,11 +47,11 @@ export interface PairResult {
   kind?: string;
 }
 
-const ATTEMPT_TIMEOUTS_MS = [10 * 60 * 1000, 8 * 60 * 1000];
+const REPAIR_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_ATTEMPTS = 2;
 
-function attemptTimeout(attempt: number): number {
-  return ATTEMPT_TIMEOUTS_MS[Math.min(attempt - 1, ATTEMPT_TIMEOUTS_MS.length - 1)]!;
+function attemptTimeout(): number {
+  return REPAIR_TIMEOUT_MS;
 }
 
 function sideReaders(ctx: Context, clash: ClashCase): { base: Reader; a: Reader; b: Reader } {
@@ -602,14 +603,17 @@ function askedOutsideInspection(): Inspection {
   };
 }
 
-function retryableThrown(result: {
-  answer: string;
-  usd: number;
-  seconds: number;
-  exit: number;
-  tools: Record<string, number>;
-}): RetryableError {
-  const error = new Error(result.answer || 'the model could not be reached; try again later') as RetryableError;
+function retryableThrown(
+  result: {
+    answer: string;
+    usd: number;
+    seconds: number;
+    exit: number;
+    tools: Record<string, number>;
+  },
+  message?: string,
+): RetryableError {
+  const error = new Error(message ?? (result.answer || 'the model could not be reached; try again later')) as RetryableError;
   error.retryable = true;
   error.usd = result.usd;
   error.seconds = result.seconds;
@@ -617,6 +621,10 @@ function retryableThrown(result: {
   error.tools = result.tools;
   error.answer = result.answer;
   return error;
+}
+
+function ranOutOfTime(result: { timedOut?: boolean; exit: number }): boolean {
+  return result.timedOut === true || result.exit === 143 || result.exit === 124;
 }
 
 async function storedAttempt(
@@ -643,7 +651,7 @@ async function storedAttempt(
     prompt,
     model: ctx.config.models.repair,
     capUsd: ctx.config.budgetUsd.repair,
-    timeoutMs: attemptTimeout(attempt),
+    timeoutMs: attemptTimeout(),
     sessionFile,
     modelKeys: ctx.modelKeys,
     githubToken: ctx.token,
@@ -661,7 +669,10 @@ async function storedAttempt(
       seconds: mendResult.seconds,
       exit: mendResult.exit,
     });
-    throw retryableThrown(mendResult);
+    const message = ranOutOfTime(mendResult)
+      ? `Tirion ran out of time after ${mendResult.seconds} seconds.`
+      : undefined;
+    throw retryableThrown(mendResult, message);
   }
   const common = {
     retryable: false,
@@ -740,7 +751,7 @@ async function mendAttempt(
     if (isRetryable(error)) return failedStep(error as RetryableError);
     throw error;
   } finally {
-    await rm(workDir, { recursive: true, force: true });
+    await removeTempDir(workDir);
   }
 }
 
@@ -783,7 +794,7 @@ async function listOnly(
     }
     return result(id, 'failed', accepted.reason, 'lists', accepted.files, null, accepted.proof, attempts, usd, accepted.retryable);
   } finally {
-    await rm(workDir, { recursive: true, force: true });
+    await removeTempDir(workDir);
   }
 }
 

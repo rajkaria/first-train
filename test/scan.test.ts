@@ -174,6 +174,60 @@ describe('scan', () => {
     expect(text).toContain('Of 1 clashes, 0 are hard and 1 code can join these.');
   });
 
+  it('leaves out pull requests that change .github, including a rename into it', async () => {
+    const { source, cache } = await setup();
+    await source.write('.github/workflows/ci.yml', 'on: push\n');
+    await source.write('move.txt', 'move me\n');
+    await source.commitAll('base');
+    await source.branch('add');
+    await source.branch('edit');
+    await source.branch('rename');
+    await source.branch('docs');
+
+    await source.checkout('add');
+    await source.write('.github/workflows/new.yml', 'on: pull_request\n');
+    const addSha = await source.commitAll('add workflow');
+
+    await source.checkout('edit');
+    await source.write('.github/workflows/ci.yml', 'on: pull_request\n');
+    const editSha = await source.commitAll('edit workflow');
+
+    await source.checkout('rename');
+    await source.source.git(['mv', 'move.txt', '.github/moved.txt']);
+    const renameSha = await source.commitAll('rename into workflows');
+
+    await source.checkout('docs');
+    await source.write('docs/.github-notes.md', 'notes\n');
+    const docsSha = await source.commitAll('docs only');
+
+    await source.checkout('main');
+    await source.repo.git(['update-ref', 'refs/pull/1/head', addSha]);
+    await source.repo.git(['update-ref', 'refs/pull/2/head', editSha]);
+    await source.repo.git(['update-ref', 'refs/pull/3/head', renameSha]);
+    await source.repo.git(['update-ref', 'refs/pull/4/head', docsSha]);
+
+    const fake = createFakeGitHub();
+    fake.state.repos['owner/repo'] = { defaultBranch: 'main', private: false };
+    fake.state.pulls = [pull(1), pull(2), pull(3), pull(4)];
+
+    const result = await scan({
+      repo: 'owner/repo',
+      github: fake.github,
+      cacheDir: cache,
+      cloneUrl: source.dir,
+    });
+
+    expect(result.ready.map((item) => item.number)).toEqual([4]);
+    expect(result.notReady).toEqual([
+      { number: 1, reason: 'changes .github/' },
+      { number: 2, reason: 'changes .github/' },
+      { number: 3, reason: 'changes .github/' },
+    ]);
+    expect(result.clashes).toEqual([]);
+    expect(result.pairsTested).toBe(0);
+    expect(result.train).toEqual([4]);
+  });
+
   it('says none clash when the queue is clean', async () => {
     const { source, cache } = await setup();
     await source.write('a.txt', 'a\n');

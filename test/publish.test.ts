@@ -92,6 +92,7 @@ interface Setup {
 async function setup(): Promise<Setup> {
   const src = await sourceRepo();
   await src.write('a.txt', 'a\n');
+  await src.write('.github/workflows/ci.yml', 'on: push\n');
   const sha = await src.commitAll('base');
   const bare = await bareRepo();
   const fake = createFakeGitHub({ writable: ['o/r'] });
@@ -124,7 +125,7 @@ describe('publishBranch', () => {
   it('pushes a branch guarded by its content hash', async () => {
     const { bare, deps, pushes, ledgerFile, sha } = await setup();
 
-    const result = await publishBranch(deps, { branch: BRANCH, sha });
+    const result = await publishBranch(deps, { branch: BRANCH, sha, baseSha: sha });
 
     expect(result).toEqual({ branch: BRANCH, sha });
     expect(pushes).toHaveLength(1);
@@ -138,13 +139,42 @@ describe('publishBranch', () => {
     expect(ledgerText).not.toContain(TOKEN_BASIC);
   });
 
+  it('refuses a branch that adds or edits a workflow and pushes nothing', async () => {
+    const { src, bare, deps, pushes, sha } = await setup();
+
+    await src.source.git(['checkout', '--quiet', '-b', 'edit-workflow', sha]);
+    await src.write('.github/workflows/ci.yml', 'on: pull_request\n');
+    const edited = await src.commitAll('edit workflow');
+    await expect(publishBranch(deps, { branch: BRANCH, sha: edited, baseSha: sha })).rejects.toThrow(/\.github/);
+
+    await src.source.git(['checkout', '--quiet', '-b', 'add-workflow', sha]);
+    await src.write('.github/workflows/extra.yml', 'on: push\n');
+    const added = await src.commitAll('add workflow');
+    await expect(publishBranch(deps, { branch: BRANCH, sha: added, baseSha: sha })).rejects.toThrow(/\.github/);
+
+    expect(pushes).toHaveLength(0);
+    const branch = await bare.repo.git(['rev-parse', '--verify', `refs/heads/${BRANCH}`], { okCodes: [0, 128] });
+    expect(branch.code).not.toBe(0);
+  });
+
+  it('pushes the base branch because it is the base commit itself', async () => {
+    const { bare, deps, sha } = await setup();
+    const branch = 'first-train/base-abcdef123456';
+
+    const result = await publishBranch(deps, { branch, sha, baseSha: sha });
+
+    expect(result).toEqual({ branch, sha });
+    const { stdout } = await bare.repo.git(['rev-parse', `refs/heads/${branch}`]);
+    expect(stdout.trim()).toBe(sha);
+  });
+
   it('does not push again after a restart following the push', async () => {
     const { src, bare, deps, pushes, sha } = await setup();
     await src.repo.git(['push', bare.dir, `${sha}:refs/heads/${BRANCH}`]);
     pushes.length = 0;
     const again = await newLedger('run-two');
 
-    const result = await publishBranch({ ...deps, ledger: again.ledger }, { branch: BRANCH, sha });
+    const result = await publishBranch({ ...deps, ledger: again.ledger }, { branch: BRANCH, sha, baseSha: sha });
 
     expect(result).toEqual({ branch: BRANCH, sha });
     expect(pushes).toHaveLength(0);
@@ -155,7 +185,7 @@ describe('publishBranch', () => {
   it('refuses bad branch names before doing anything', async () => {
     const { deps, pushes, sha, fake } = await setup();
     for (const branch of ['main', 'first-train/../main', 'refs/heads/main', 'first-train/BadName', '']) {
-      await expect(publishBranch(deps, { branch, sha })).rejects.toThrow();
+      await expect(publishBranch(deps, { branch, sha, baseSha: sha })).rejects.toThrow();
     }
     expect(pushes).toHaveLength(0);
     expect(fake.calls).toHaveLength(0);
@@ -169,7 +199,7 @@ describe('publishBranch', () => {
     await src.repo.git(['push', bare.dir, `${other}:refs/heads/${BRANCH}`]);
     pushes.length = 0;
 
-    await expect(publishBranch(deps, { branch: BRANCH, sha })).rejects.toThrow(/already exists/);
+    await expect(publishBranch(deps, { branch: BRANCH, sha, baseSha: sha })).rejects.toThrow(/already exists/);
     expect(pushes).toHaveLength(0);
     const { stdout } = await bare.repo.git(['rev-parse', `refs/heads/${BRANCH}`]);
     expect(stdout.trim()).toBe(other);
@@ -186,7 +216,7 @@ describe('publishBranch', () => {
 
     let error: Error | undefined;
     try {
-      await publishBranch({ ...deps, git: failing }, { branch: BRANCH, sha });
+      await publishBranch({ ...deps, git: failing }, { branch: BRANCH, sha, baseSha: sha });
     } catch (err) {
       error = err as Error;
     }
@@ -208,7 +238,7 @@ describe('publishBranch', () => {
     };
     let error: (Error & { retryable?: boolean }) | undefined;
     try {
-      await publishBranch({ ...deps, git: failing }, { branch: BRANCH, sha });
+      await publishBranch({ ...deps, git: failing }, { branch: BRANCH, sha, baseSha: sha });
     } catch (err) {
       error = err as Error & { retryable?: boolean };
     }
@@ -218,7 +248,7 @@ describe('publishBranch', () => {
   it('refuses a pushUrl for another repository', async () => {
     const { deps, pushes, sha } = await setup();
     await expect(
-      publishBranch({ ...deps, pushUrl: 'https://github.com/other/repo.git' }, { branch: BRANCH, sha }),
+      publishBranch({ ...deps, pushUrl: 'https://github.com/other/repo.git' }, { branch: BRANCH, sha, baseSha: sha }),
     ).rejects.toThrow('First Train may only write to o/r, not other/repo.');
     expect(pushes).toHaveLength(0);
   });
@@ -233,7 +263,7 @@ describe('publishBranch', () => {
     };
     let error: (Error & { retryable?: boolean }) | undefined;
     try {
-      await publishBranch({ ...deps, git: failing }, { branch: BRANCH, sha });
+      await publishBranch({ ...deps, git: failing }, { branch: BRANCH, sha, baseSha: sha });
     } catch (err) {
       error = err as Error & { retryable?: boolean };
     }
