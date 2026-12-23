@@ -29,3 +29,22 @@ Pull request 1614 was on the train, and it changes a workflow file (`.github/wor
 ## 2026-12-23-fastify-stopped
 
 The first run on a second project, from 09:18 to 09:47. It left no train and we stopped it. This is how we found the fault above: a pull request with a new workflow file was on the train, and GitHub refused the push every time. It also showed that two repairs had run out of time without saying so, and that a temp folder that could not be deleted ended a round. All three are fixed in 0.1.1. The files are as the run left them.
+
+## 2026-12-22-rehearsal-1 and 2026-12-22-rehearsal-3
+
+Two rehearsals on the evening before the night, on the same fork, with the real agents, GitHub and SonarQube. We killed the crew with `kill -9` four times and started it again. These are the logs only, as they were written. They are not part of the 6.75 hours.
+
+A killed process cannot write that it was killed. In the log you see a line, then a new `night.start` with `"restart":true`, and no `night.stopped` between them. Times are UTC.
+
+| Log | Last line before | Start again | What the crew was doing | What it did after |
+|---|---|---|---|---|
+| rehearsal-1 | 7, 15:17:50 | 8, 15:18:04 | Tirion had just started a repair | Started that repair again |
+| rehearsal-1 | 28, 15:24:20 | 29, 15:24:29 | Opening a pull request on GitHub, not yet written down | Found the pull request (`"found":true`) and did not open a second one |
+| rehearsal-1 | 46, 15:33:34 | 47, 15:33:40 | Pushing a train branch, not yet written down | Found the branch (`"found":true`) and did not push it again |
+| rehearsal-3 | 144, 17:28:07 | 145, 17:28:15 | Tirion had just started the repair of 1648 and 1784 | Started that repair again and finished it |
+
+A repair that was cut off starts from its beginning. No action that was written down as done was done again: no `effect.done` key is in a log twice.
+
+Both rehearsals ended before their set time. The first was stopped by a signal. The log of the third has no end line.
+
+SHA-256 of the logs: `62896ee9954ceac20e514eac051ef5cea8021cfde72e66b638066f26a821872d` (rehearsal-1) and `e6f53087a988f20c68b4d9a76eaf37e948106f48f8c01783f3b454e4c477092b` (rehearsal-3).
