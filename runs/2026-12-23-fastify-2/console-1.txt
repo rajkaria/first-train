@@ -1,0 +1,56 @@
+Keeping the Mac awake with caffeinate.
+10:09:49 Night started until 13:00:00.
+10:11:06 Looked at the queue: 81 ready, 33 clashes.
+10:11:06 effect.intent
+10:11:07 effect.done
+10:11:08 checks.done
+10:12:15 Agent dispatcher asked, $0.00.
+10:12:17 Agent detective asked, $0.00.
+10:12:17 effect.intent
+10:12:19 effect.done
+10:12:23 Agent detective asked, $0.00.
+10:12:23 effect.intent
+10:12:53 effect.done
+10:12:53 repair.attempt
+10:12:54 effect.intent
+10:12:57 effect.done
+10:12:57 effect.intent
+10:12:58 effect.done
+10:14:05 checks.done
+10:14:06 effect.intent
+10:14:08 effect.done
+10:14:25 checks.done
+10:14:25 gate.done
+10:14:26 gate.blamed
+10:14:26 Pair 7377+7385 needs-person.
+10:14:27 Agent detective asked, $0.00.
+10:14:27 effect.intent
+10:14:30 effect.done
+10:14:49 Alive: mend, 300 seconds.
+10:15:33 checks.done
+10:15:45 Agent detective asked, $0.00.
+10:15:46 effect.intent
+10:15:54 checks.done
+10:15:55 effect.intent
+10:15:57 effect.done
+10:17:22 checks.done
+10:19:49 Alive: mend, 600 seconds.
+10:20:05 effect.done
+10:20:05 repair.attempt
+10:20:06 effect.intent
+10:20:08 effect.done
+10:20:08 effect.intent
+10:20:10 effect.done
+10:21:37 checks.done
+10:21:37 gate.done
+10:21:37 Pair 7108+7395 repaired.
+10:22:00 train.built
+10:22:00 effect.intent
+10:22:04 effect.done
+10:22:04 effect.intent
+10:22:06 effect.done
+10:23:37 checks.done
+10:23:37 gate.done
+10:23:56 effect.intent
+10:23:59 effect.done
+10:24:36 Night stopped on a signal.

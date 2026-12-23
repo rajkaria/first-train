@@ -48,3 +48,46 @@ A repair that was cut off starts from its beginning. No action that was written 
 Both rehearsals ended before their set time. The first was stopped by a signal. The log of the third has no end line.
 
 SHA-256 of the logs: `62896ee9954ceac20e514eac051ef5cea8021cfde72e66b638066f26a821872d` (rehearsal-1) and `e6f53087a988f20c68b4d9a76eaf37e948106f48f8c01783f3b454e4c477092b` (rehearsal-3).
+
+## 2026-12-23-fastify-2
+
+The second run on fastify, with 0.1.1. It started at 10:09 India time on 23 December. We stopped it at 10:24 because the disk of the laptop was full, and started it again at 11:17. It ended at 12:52. It is a daytime run with one restart, not an unattended night.
+
+| File | What it is |
+|---|---|
+| `ledger.jsonl` | The log of both parts, in one file |
+| `report.md`, `report.html` | The report as the run left it |
+| `console-1.txt`, `console-2.txt` | What the terminal showed before the stop and after the restart |
+| `sessions/` | All 9 Tirion repair sessions, compressed |
+
+Nothing in these files was changed. `ledger.jsonl` has the SHA-256 `bafe61a099a606b9fbf2a8b10455d2698f34e87273ff38d540d5a272c7b2c81e`.
+
+The last train has 41 pull requests of the 82 that were ready. Unit tests, types, lint and SonarQube all passed. It is pull request 19 on our fork. The run cost $0.71.
+
+Eight trains were built. Four were ready and four failed:
+
+| Fork pull request | Pull requests on the train | Result |
+|---|---|---|
+| 5 | 41 | Failed: unit tests, and 9.9% copied lines where SonarQube allows 3% |
+| 6 | 40 | Failed: unit tests, and 6.2% copied lines |
+| 7 | 39 | Failed: 6.6% copied lines |
+| 8 | 37 | Ready |
+| 11 | 40 | Ready |
+| 15 | 41 | Ready |
+| 18 | 43 | Failed: unit tests |
+| 19 | 41 | Ready, the last train |
+
+Tirion worked on 9 clashes. It repaired 6. In the other 3, one of the two pull requests does not pass SonarQube by itself. Only 2 of the 6 repairs are on the last train: 7108 with 7395, and 7411 with 7453.
+
+7275 and 7389 merge without a conflict and pass their tests alone. Together they fail 8 tests. Each one adds an error code and changes the expected number of errors from 97 to 98. Together there are 99.
+
+After the restart the run went on from its last saved step. No finished push or pull request was done a second time: the log has 102 outside actions, each with its own key.
+
+### What the report got wrong
+
+The log is right. The report made from it has four mistakes:
+
+- It says nothing went wrong and that there were no gaps. The run was stopped for 53 minutes, and its 2.71 hours include that time. The Dispatcher also gave no answer in 90 seconds, twice.
+- It says 7275 and 7389 make the same fix and asks for one of them to be closed. They are different changes. A person can keep both and correct the expected number of errors.
+- It says 7450 did not fit on the train. The log shows it was left out with 7389, because the two together clash with 7275.
+- It says 7219 clashes with 7284. That is true, but it does not say that 7219 also fails a logger test by itself.

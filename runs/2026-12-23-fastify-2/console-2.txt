@@ -1,0 +1,334 @@
+Keeping the Mac awake with caffeinate.
+11:17:32 Night restarted. It has started 1 times before.
+11:18:02 checks.done
+11:18:05 effect.intent
+11:18:07 effect.done
+11:19:35 checks.done
+11:19:37 effect.intent
+11:19:40 effect.done
+11:21:06 checks.done
+11:21:07 effect.intent
+11:21:10 effect.done
+11:22:32 Alive: board, 300 seconds.
+11:22:35 checks.done
+11:22:37 effect.intent
+11:22:39 effect.done
+11:24:04 checks.done
+11:24:05 effect.intent
+11:24:08 effect.done
+11:25:13 checks.done
+11:25:13 effect.intent
+11:25:16 effect.done
+11:26:44 checks.done
+11:26:44 effect.intent
+11:26:46 effect.done
+11:27:32 Alive: board, 600 seconds.
+11:28:14 checks.done
+11:28:14 train.dropped
+11:28:20 train.built
+11:28:20 effect.intent
+11:28:23 effect.done
+11:28:23 effect.intent
+11:28:25 effect.done
+11:29:54 checks.done
+11:29:54 gate.done
+11:30:04 effect.intent
+11:30:07 effect.done
+11:31:25 checks.done
+11:31:28 effect.intent
+11:31:30 effect.done
+11:32:32 Alive: board, 900 seconds.
+11:32:55 checks.done
+11:32:59 effect.intent
+11:33:02 effect.done
+11:34:05 checks.done
+11:34:10 effect.intent
+11:34:13 effect.done
+11:35:38 checks.done
+11:35:44 effect.intent
+11:35:47 effect.done
+11:36:51 checks.done
+11:36:56 effect.intent
+11:36:59 effect.done
+11:37:32 Alive: board, 1200 seconds.
+11:38:26 checks.done
+11:38:26 effect.intent
+11:38:28 effect.done
+11:39:53 checks.done
+11:39:56 effect.intent
+11:39:58 effect.done
+11:41:26 checks.done
+11:41:27 effect.intent
+11:41:30 effect.done
+11:42:32 Alive: board, 1500 seconds.
+11:42:55 checks.done
+11:42:57 effect.intent
+11:43:00 effect.done
+11:44:28 checks.done
+11:44:30 effect.intent
+11:44:32 effect.done
+11:45:59 checks.done
+11:46:01 effect.intent
+11:46:04 effect.done
+11:47:29 checks.done
+11:47:29 effect.intent
+11:47:31 effect.done
+11:47:32 Alive: board, 1800 seconds.
+11:48:57 checks.done
+11:48:57 effect.intent
+11:48:59 effect.done
+11:50:26 checks.done
+11:50:26 train.dropped
+11:50:32 train.built
+11:50:32 effect.intent
+11:50:35 effect.done
+11:50:35 effect.intent
+11:50:37 effect.done
+11:52:04 checks.done
+11:52:04 gate.done
+11:52:06 train.dropped
+11:52:06 train.dropped
+11:52:11 train.built
+11:52:12 effect.intent
+11:52:14 effect.done
+11:52:14 effect.intent
+11:52:16 effect.done
+11:52:33 Alive: board, 2100 seconds.
+11:53:43 checks.done
+11:53:43 gate.done
+11:53:43 effect.intent
+11:53:44 effect.done
+11:53:44 effect.intent
+11:53:45 effect.done
+11:53:45 effect.intent
+11:53:47 effect.done
+11:53:47 effect.intent
+11:53:48 effect.done
+11:53:48 Train ready, The train is ready to merge..
+11:53:48 Round done: ready, The train is ready to merge..
+11:53:52 Agent conductor asked, $0.00.
+11:53:52 report.words
+11:55:13 Looked at the queue: 81 ready, 33 clashes.
+11:56:48 Agent dispatcher asked, $0.00.
+11:56:48 agent.refused
+11:57:09 Agent detective asked, $0.00.
+11:57:10 effect.intent
+11:57:20 Agent detective asked, $0.01.
+11:57:21 effect.intent
+11:57:23 effect.done
+11:57:33 Alive: mend, 2400 seconds.
+11:59:12 checks.done
+11:59:13 effect.intent
+11:59:15 effect.done
+12:00:42 checks.done
+12:01:17 Agent detective asked, $0.00.
+12:01:18 effect.intent
+12:02:33 Alive: mend, 2700 seconds.
+12:02:51 effect.done
+12:02:51 repair.attempt
+12:02:52 effect.intent
+12:02:54 effect.done
+12:02:54 effect.intent
+12:02:56 effect.done
+12:04:22 checks.done
+12:04:22 gate.done
+12:04:22 Pair 7168+7424 repaired.
+12:04:30 Agent detective asked, $0.00.
+12:04:31 effect.intent
+12:04:33 effect.done
+12:05:52 effect.done
+12:05:52 repair.attempt
+12:05:52 effect.intent
+12:05:55 effect.done
+12:05:55 effect.intent
+12:05:57 effect.done
+12:05:59 checks.done
+12:05:59 effect.intent
+12:06:01 effect.done
+12:07:24 checks.done
+12:07:24 gate.done
+12:07:25 gate.blamed
+12:07:25 Pair 7321+7432 needs-person.
+12:07:47 checks.done
+12:07:52 train.dropped
+12:07:58 train.built
+12:07:58 effect.intent
+12:08:01 effect.done
+12:08:01 effect.intent
+12:08:03 effect.done
+12:08:33 Alive: board, 3060 seconds.
+12:09:29 checks.done
+12:09:29 gate.done
+12:09:29 effect.intent
+12:09:31 effect.done
+12:09:31 effect.intent
+12:09:32 effect.done
+12:09:32 Train ready, The train is ready to merge..
+12:09:32 Round done: ready, The train is ready to merge..
+12:09:35 Agent conductor asked, $0.00.
+12:09:35 report.words
+12:10:58 Looked at the queue: 82 ready, 33 clashes.
+12:12:33 Agent dispatcher asked, $0.00.
+12:12:33 agent.refused
+12:12:37 Agent detective asked, $0.00.
+12:12:38 effect.intent
+12:12:39 Agent detective asked, $0.00.
+12:12:39 effect.intent
+12:12:40 effect.done
+12:13:33 Alive: mend, 3360 seconds.
+12:13:44 checks.done
+12:13:45 effect.intent
+12:13:48 effect.done
+12:14:06 effect.done
+12:14:06 repair.attempt
+12:14:07 effect.intent
+12:14:09 effect.done
+12:14:09 effect.intent
+12:14:11 effect.done
+12:15:12 checks.done
+12:15:21 Agent detective asked, $0.00.
+12:15:22 effect.intent
+12:15:37 checks.done
+12:15:37 gate.done
+12:15:37 Pair 7389+7450 repaired.
+12:15:43 Agent detective asked, $0.00.
+12:15:44 effect.intent
+12:16:39 effect.done
+12:16:39 repair.attempt
+12:16:40 effect.intent
+12:16:43 effect.done
+12:16:43 effect.intent
+12:16:44 effect.done
+12:17:06 effect.done
+12:17:06 repair.attempt
+12:17:07 effect.intent
+12:17:10 effect.done
+12:17:10 effect.intent
+12:17:11 effect.done
+12:18:10 checks.done
+12:18:10 gate.done
+12:18:10 Pair 7414+7435 repaired.
+12:18:33 Alive: mend, 3660 seconds.
+12:18:37 checks.done
+12:18:37 gate.done
+12:18:38 gate.blamed
+12:18:38 Pair 7411+7418 needs-person.
+12:18:50 train.built
+12:18:50 effect.intent
+12:18:53 effect.done
+12:18:53 effect.intent
+12:18:55 effect.done
+12:20:21 checks.done
+12:20:21 gate.done
+12:20:21 effect.intent
+12:20:22 effect.done
+12:20:22 effect.intent
+12:20:24 effect.done
+12:20:24 Train ready, The train is ready to merge..
+12:20:24 Round done: ready, The train is ready to merge..
+12:20:37 Agent conductor asked, $0.00.
+12:20:37 report.words
+12:21:54 Looked at the queue: 82 ready, 33 clashes.
+12:23:14 Agent dispatcher asked, $0.00.
+12:23:14 agent.corrected
+12:23:23 Agent detective asked, $0.00.
+12:23:24 effect.intent
+12:23:26 effect.done
+12:23:30 Agent detective asked, $0.00.
+12:23:30 effect.intent
+12:23:33 Alive: mend, 3960 seconds.
+12:24:40 effect.done
+12:24:40 repair.attempt
+12:24:41 effect.intent
+12:24:43 effect.done
+12:24:43 effect.intent
+12:24:45 effect.done
+12:24:51 checks.done
+12:24:52 effect.intent
+12:24:54 effect.done
+12:26:12 checks.done
+12:26:12 gate.done
+12:26:12 Pair 7377+7440 repaired.
+12:26:19 checks.done
+12:26:22 Agent detective asked, $0.00.
+12:26:22 effect.intent
+12:27:28 effect.done
+12:27:28 repair.attempt
+12:27:28 effect.intent
+12:27:31 effect.done
+12:27:31 effect.intent
+12:27:33 effect.done
+12:28:33 Alive: mend, 4260 seconds.
+12:28:38 checks.done
+12:28:38 gate.done
+12:28:38 Pair 7411+7453 repaired.
+12:28:48 train.built
+12:28:49 effect.intent
+12:28:52 effect.done
+12:28:52 effect.intent
+12:28:54 effect.done
+12:30:23 checks.done
+12:30:23 gate.done
+12:30:34 effect.intent
+12:30:37 effect.done
+12:32:04 checks.done
+12:32:07 effect.intent
+12:32:09 effect.done
+12:33:33 Alive: board, 4560 seconds.
+12:33:34 checks.done
+12:33:38 effect.intent
+12:33:41 effect.done
+12:35:06 checks.done
+12:35:10 effect.intent
+12:35:13 effect.done
+12:37:01 checks.done
+12:37:06 effect.intent
+12:37:08 effect.done
+12:38:33 checks.done
+12:38:37 effect.intent
+12:38:40 effect.done
+12:39:33 Alive: board, 4920 seconds.
+12:40:05 checks.done
+12:40:05 effect.intent
+12:40:08 effect.done
+12:41:33 checks.done
+12:41:35 effect.intent
+12:41:38 effect.done
+12:43:05 checks.done
+12:43:07 effect.intent
+12:43:09 effect.done
+12:44:33 Alive: board, 5220 seconds.
+12:44:34 checks.done
+12:44:36 effect.intent
+12:44:39 effect.done
+12:46:06 checks.done
+12:46:07 effect.intent
+12:46:10 effect.done
+12:47:35 checks.done
+12:47:37 effect.intent
+12:47:40 effect.done
+12:49:04 checks.done
+12:49:05 effect.intent
+12:49:07 effect.done
+12:49:33 Alive: board, 5520 seconds.
+12:50:34 checks.done
+12:50:34 train.dropped
+12:50:39 train.built
+12:50:40 effect.intent
+12:50:42 effect.done
+12:50:42 effect.intent
+12:50:45 effect.done
+12:52:11 checks.done
+12:52:11 gate.done
+12:52:11 effect.intent
+12:52:12 effect.done
+12:52:12 effect.intent
+12:52:14 effect.done
+12:52:14 effect.intent
+12:52:15 effect.done
+12:52:15 Train ready, The train is ready to merge..
+12:52:15 Round done: ready, The train is ready to merge..
+12:52:19 Agent conductor asked, $0.00.
+12:52:19 report.words
+12:52:19 Waiting until 12:40:37: The train is ready to merge.
+12:52:19 Night done: 4 rounds, $0.71.
