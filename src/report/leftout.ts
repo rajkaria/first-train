@@ -52,16 +52,19 @@ function classify(reason: string, base: string): Kind {
   if (lower.includes('nearly the same entry') || lower.startsWith('both make the same fix')) {
     return { key: 'same-entry', label: 'Nearly the same entry', open: true };
   }
-  return { key: `other:${lower}`, label: capWords(plainSentence(reason), 60), open: false };
-}
-
-function decisionNumbers(facts: Facts): Set<string> {
-  const numbers = new Set<string>();
-  for (const decision of facts.decisions) {
-    if (decision.a !== '') numbers.add(decision.a);
-    if (decision.b !== '') numbers.add(decision.b);
+  if (lower.startsWith('it waits for a decision')) {
+    return { key: 'decision', label: 'Waits for a decision', open: true };
   }
-  return numbers;
+  if (lower.startsWith('repaired with ')) {
+    return { key: 'repaired-left-out', label: 'Repaired pair left out', open: true };
+  }
+  if (lower.startsWith('it clashes with ') && lower.endsWith(' on the train')) {
+    return { key: 'clash-train', label: 'Clashes with the train', open: true };
+  }
+  if (lower === 'it did not fit on this train') {
+    return { key: 'did-not-fit', label: 'Did not fit on this train', open: true };
+  }
+  return { key: `other:${lower}`, label: capWords(plainSentence(reason), 60), open: false };
 }
 
 function detailOf(fact: LeftOutFact, kind: Kind): string {
@@ -71,10 +74,8 @@ function detailOf(fact: LeftOutFact, kind: Kind): string {
 }
 
 export function leftOutGroups(facts: Facts): LeftOutGroup[] {
-  const skip = decisionNumbers(facts);
   const map = new Map<string, LeftOutGroup>();
   for (const fact of facts.leftOut) {
-    if (skip.has(fact.id)) continue;
     const kind = classify(fact.reason, facts.base);
     const group = map.get(kind.key) ?? { key: kind.key, label: kind.label, open: kind.open, items: [] };
     group.items.push({ fact, detail: detailOf(fact, kind) });

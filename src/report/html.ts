@@ -15,6 +15,7 @@ import {
   hiddenTestsText,
   leftOutView,
   nextStep,
+  noLongerNeededLines,
   numberRows,
   proofLabel,
   repairedPairs,
@@ -197,9 +198,13 @@ function clashSection(facts: Facts): string {
 function leftOutSection(facts: Facts): string {
   const view = leftOutView(facts);
   const out = ['<section><h2>Left out</h2>'];
-  if (view.total === 0) out.push('<p class="quiet">Nothing was left out.</p>');
+  const notes = noLongerNeededLines(facts);
+  if (view.total === 0 && notes.length === 0) out.push('<p class="quiet">Nothing was left out.</p>');
   else {
-    out.push(`<p>${view.total} ${plural(view.total, 'pull request was', 'pull requests were')} left out.</p>`);
+    if (view.total > 0) {
+      out.push(`<p>${view.total} ${plural(view.total, 'pull request was', 'pull requests were')} left out.</p>`);
+    }
+    for (const note of notes) out.push(`<p>${h(note)}</p>`);
     for (const group of view.groups) {
       const items = group.items.map((item) => {
         const id = item.fact.id;

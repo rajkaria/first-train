@@ -101,7 +101,7 @@ function shortTestName(failure: string): string {
 export function hiddenPairSentence(pair: HiddenPairFact): string {
   const count = pair.failures.length;
   const tests = count > 0 ? `${count} ${plural(count, 'test', 'tests')}` : 'tests';
-  const alone = pair.proven ? ' that pass for each one alone' : '';
+  const alone = pair.proven ? ` that ${plural(count, 'passes', 'pass')} for each one alone` : '';
   return `${pair.a} and ${pair.b} merge without a conflict. Together they fail ${tests}${alone}.`;
 }
 
@@ -166,6 +166,13 @@ export function proofLabel(url: string): string {
 export function leftOutView(facts: Facts): { groups: LeftOutGroup[]; total: number } {
   const groups = leftOutGroups(facts);
   return { groups, total: leftOutTotal(groups) };
+}
+
+export function noLongerNeededLines(facts: Facts): string[] {
+  return facts.noLongerNeeded.map(
+    (item) =>
+      `No longer needed: ${item.a} and ${item.b}, because ${item.missing} is not ready any more: ${item.reason}`,
+  );
 }
 
 function nameList(numbers: readonly string[]): string {

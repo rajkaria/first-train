@@ -1,6 +1,7 @@
 import type { Entry } from '../ledger/ledger.js';
 import { arr, carId, idNumbers, obj, str, type Obj } from './facts-helpers.js';
-import type { CrossTableFact, DecisionFact, RefusedFact, RivalFact } from './facts-types.js';
+import type { LookState } from './facts-train.js';
+import type { CrossTableFact, DecisionFact, NoLongerNeededFact, RefusedFact, RivalFact } from './facts-types.js';
 import { readRefused } from './facts-counts.js';
 import { ruleSentence } from './rules.js';
 
@@ -290,7 +291,8 @@ export function readDecisions(
   titles: Map<string, string>,
   rivals: readonly RivalFact[],
   onTrain: ReadonlySet<number>,
-): DecisionFact[] {
+  look: LookState,
+): { decisions: DecisionFact[]; noLongerNeeded: NoLongerNeededFact[] } {
   const rivalMap = new Map(rivals.map((item) => [item.id, item]));
   const extras = pairExtras(entries);
   const seeds = new Map<string, DecisionSeed>();
@@ -308,15 +310,31 @@ export function readDecisions(
     }
   }
   for (const rival of rivals) if (!seeds.has(rival.id)) seeds.set(rival.id, seedOf(rival as unknown as Obj, rival.seq, titles, rival));
+  const readySet = new Set(look.readyNumbers);
+  const notReadyReasons = new Map(look.notReady.map((item) => [String(item.number), item.reason]));
   const decisions: DecisionFact[] = [];
+  const noLongerNeeded: NoLongerNeededFact[] = [];
   for (const [id, seed] of seeds) {
     const found: PairExtras = extras.get(id) ?? { refused: null, branch: '', gateBlame: '' };
     const decision = decisionFrom(seed, id, rivalMap.get(id) ?? null, found);
     if (decision === null) continue;
     const nums = idNumbers(decision.id);
     if (nums.length > 0 && nums.every((number) => onTrain.has(number))) continue;
+    if (look.known) {
+      const missing = [decision.a, decision.b].filter((side) => {
+        const sideNumbers = idNumbers(side);
+        return sideNumbers.length > 0 && sideNumbers.some((number) => !readySet.has(number));
+      });
+      if (missing.length > 0) {
+        const number = missing[0]!;
+        const reason = notReadyReasons.get(number) ?? 'it is not in the last look';
+        noLongerNeeded.push({ a: decision.a, b: decision.b, missing: number, reason, seq: decision.seq });
+        continue;
+      }
+    }
     decisions.push(decision);
   }
   decisions.sort((x, y) => x.seq - y.seq || x.id.localeCompare(y.id));
-  return decisions;
+  noLongerNeeded.sort((x, y) => x.seq - y.seq || x.a.localeCompare(y.a));
+  return { decisions, noLongerNeeded };
 }

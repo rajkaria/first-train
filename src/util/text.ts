@@ -150,11 +150,12 @@ export function shorten(text: string, max: number): string {
   return `${line.slice(0, max - 3)}...`;
 }
 
-export function joinWithAnd(items: readonly string[]): string {
+export function joinWithAnd(items: readonly string[], oxford = false): string {
   if (items.length === 0) return '';
   if (items.length === 1) return items[0]!;
   if (items.length === 2) return `${items[0]} and ${items[1]}`;
-  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+  const comma = oxford ? ',' : '';
+  return `${items.slice(0, -1).join(', ')}${comma} and ${items[items.length - 1]}`;
 }
 
 export function replaceSideNames(text: string, a: string, b: string): string {

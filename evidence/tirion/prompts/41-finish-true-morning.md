@@ -1,0 +1,7 @@
+Read AGENTS.md and evidence/tirion/prompts/40-true-morning.md. The last session made most of that change and then the disk was full. Its work is in the tree, not committed: see `git diff -- src`. Finish it.
+
+`npm run check` fails 4 existing tests. Judge each one honestly: these ledgers are older or smaller than the real one (a car dropped by the gate in a ride with no last look, a ledger where the last look has no `ready` list or no heads). A pull request dropped by the gate must keep its gate reason. A decision stays a decision when the ledger does not know who is ready at the end. "Left out" must not count a pull request more than once, and must not list ones that are on the train. So the fix belongs in src. Change an expected number in a test only where the old number was false, and say in your answer which one and why. Never delete or weaken a test.
+
+Then add the tests of points 1 to 5 of prompt 40, with the real ledger runs/2026-12-23-valibot/ledger.jsonl: gate list is exactly 1520, 1714, 1799, 1819, 1829, 1864; 43 on the train + 18 left out = 61 ready; no decision card with 1651 and one "No longer needed" line; "1648 with 1784, 1648+1784 with 1860, and 1846 with 1872"; "1 test that passes". Keep the code simple: short functions, no copied blocks, no new helper that repeats an old one.
+
+Do not change README.md or anything in runs/. Do not copy ledgers. Finish with `npm run check`. Print little output: the disk is small.

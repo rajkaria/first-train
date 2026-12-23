@@ -125,6 +125,14 @@ export interface LeftOutFact {
   seq: number;
 }
 
+export interface NoLongerNeededFact {
+  a: string;
+  b: string;
+  missing: string;
+  reason: string;
+  seq: number;
+}
+
 export interface CorrectionLeftOut {
   id: string;
   why: string;
@@ -193,6 +201,7 @@ export interface Facts {
   hiddenPairs: HiddenPairFact[];
   trainReason: { outcome: string; reason: string; seq: number } | null;
   decisions: DecisionFact[];
+  noLongerNeeded: NoLongerNeededFact[];
   repairs: RepairFact[];
   rivals: RivalFact[];
   leftOut: LeftOutFact[];

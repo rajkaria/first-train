@@ -174,7 +174,7 @@ function hiddenSentence(facts: Facts): Sentence | null {
     const tests = count > 0 ? ` ${count} ${plural(count, 'test', 'tests')}` : ' tests';
     return { id: 'hidden', text: `${pair.a} and ${pair.b} merge cleanly but fail${tests} together.` };
   }
-  const names = joinWithAnd(pairs.map((pair) => `${pair.a} and ${pair.b}`));
+  const names = joinWithAnd(pairs.map((pair) => `${pair.a} with ${pair.b}`), true);
   return { id: 'hidden', text: `${pairs.length} pairs merge cleanly but fail tests together: ${names}.` };
 }
 

@@ -13,6 +13,7 @@ import {
   hiddenTestsText,
   leftOutView,
   nextStep,
+  noLongerNeededLines,
   numberRows,
   proofLabel,
   repairedPairs,
@@ -195,8 +196,12 @@ function clashSection(facts: Facts): string[] {
 function leftOutSection(facts: Facts): string[] {
   const view = leftOutView(facts);
   const out = ['## Left out', ''];
-  if (view.total === 0) return [...out, 'Nothing was left out.', ''];
-  out.push(`${view.total} ${plural(view.total, 'pull request was', 'pull requests were')} left out.`, '');
+  const notes = noLongerNeededLines(facts);
+  if (view.total === 0 && notes.length === 0) return [...out, 'Nothing was left out.', ''];
+  if (view.total > 0) {
+    out.push(`${view.total} ${plural(view.total, 'pull request was', 'pull requests were')} left out.`, '');
+  }
+  for (const note of notes) out.push(md(note), '');
   for (const group of view.groups) {
     out.push(`<details${group.open ? ' open' : ''}><summary>${md(group.label)}: ${group.items.length}</summary>`, '');
     for (const item of group.items) {

@@ -80,7 +80,21 @@ Every write goes through one guard that refuses any repository except the one in
 
 ## The night
 
-The official run is on the night of 22 to 23 December 2026, on a fork of valibot. Its full log will be in `runs/`, unedited, the morning after.
+On 23 December 2026 the crew ran from 01:30 to 08:15 India time on a fork of valibot, with nobody at the keyboard: 6.75 hours, one start, no gaps.
+
+| | |
+|---|---|
+| Ready pull requests in the morning | 61 |
+| On the last train, all checks and the SonarQube gate passed | 43 |
+| Clashing pairs found by git | 63 |
+| Pairs that merge cleanly and fail tests together | 3 |
+| Pairs repaired by Tirion, checks and gate passed | 7 |
+| Pull requests kept out by the SonarQube gate | 6 |
+| Cost of the models | $0.68 |
+
+The best find: 1648 and 1784 merge without a conflict and each one is green alone. Together they fail 4 tests. The crew found the two inside a train, proved it with three runs, and Tirion repaired it.
+
+Most of the work was done by 03:15. After that the queue changed only now and then: the crew built more trains at 03:53 and between 05:31 and 06:35, and the rest is looking, seeing nothing new, and waiting. The morning report also had three mistakes, which we fixed afterwards. The log, the report as it was, and the list of its mistakes are in [runs](runs), unedited.
 
 ## How it is built
 
@@ -93,7 +107,7 @@ More in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Who wrote this
 
-Tirion wrote the source and the tests, one task for each session. The prompts, results and session exports are in [evidence/tirion](evidence/tirion). Claude Code planned the work, wrote the prompts, reviewed the results, ran the tests, and wrote by hand: this README, the licence, `ci.yml`, `AGENTS.md`, the config files, the first version of `docs/DESIGN.md` and of `src/types.ts`, `scripts/tirion-task.mjs`, the build order in `package.json`, one merge in `src/report/view.ts` one sort order in `src/crew/budget.ts` and one `trimEnd` in `src/util/text.ts`. DeepSeek is the model behind Tirion and the Omega agents.
+Tirion wrote the source and the tests, one task for each session. The prompts, results and session exports are in [evidence/tirion](evidence/tirion). Claude Code planned the work, wrote the prompts, reviewed the results, ran the tests, and wrote by hand: this README, the licence, `ci.yml`, `AGENTS.md`, the config files, the first version of `docs/DESIGN.md` and of `src/types.ts`, `scripts/tirion-task.mjs`, the build order in `package.json`, one merge in `src/report/view.ts`, one sort order in `src/crew/budget.ts` and one `trimEnd` in `src/util/text.ts`. DeepSeek is the model behind Tirion and the Omega agents.
 
 Built for the WeMakeDevs Night Shift hackathon, December 2026.
 

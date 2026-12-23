@@ -10,7 +10,7 @@ import { renderHtml } from '../src/report/html.js';
 import { renderMarkdown } from '../src/report/markdown.js';
 import { hasRuleSentence } from '../src/report/rules.js';
 import { ringOrder } from '../src/report/svg.js';
-import { decisionCards } from '../src/report/view.js';
+import { decisionCards, hiddenPairSentence } from '../src/report/view.js';
 import { runReportCommand } from '../src/commands/report.js';
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -394,7 +394,7 @@ describe('morning report', () => {
     expect(facts.train).toBeNull();
     expect(facts.trainReason?.reason).toContain('17.6% of the new lines are copies');
     expect(facts.decisions).toHaveLength(4);
-    expect(facts.leftOut).toHaveLength(49);
+    expect(facts.leftOut).toHaveLength(41);
     const words = defaultWords(facts);
     const md = renderMarkdown(facts, words);
     const html = renderHtml(facts, words);
@@ -1049,5 +1049,162 @@ describe('morning report', () => {
     expect(md).toContain('The Dispatcher named 1521, which is not a car in this round, so code left it out.');
     expect(md).toContain('Code made 5 more corrections.');
     expect(md).not.toContain('named 1522');
+  });
+});
+
+describe('true morning on the real ledger', () => {
+  function gateIds(facts: ReturnType<typeof readFacts>): string[] {
+    return facts.leftOut
+      .filter((item) => /quality gate|It was left out/i.test(item.reason))
+      .map((item) => item.id)
+      .sort((a, b) => Number(a) - Number(b));
+  }
+
+  it('blames only the pull request the gate dropped', () => {
+    const entries = [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', {
+        open: 3,
+        read: 3,
+        ready: [{ number: 1, title: 'One' }, { number: 2, title: 'Two' }, { number: 3, title: 'Three' }],
+        pulls: [{ number: 1 }, { number: 2 }, { number: 3 }],
+        heads: { 1: 'a', 2: 'b', 3: 'c' },
+        notReady: [],
+        clashes: [],
+      }),
+      entry(3, '2024-01-01T22:02:00.000Z', 'round.done', {
+        outcome: 'not-ready',
+        dropped: [
+          { id: '1+2', why: { kind: 'gate', reason: 'The quality gate failed: 10% copies.' } },
+          { id: '3', why: { kind: 'gate', reason: 'The quality gate failed: 5% copies.' } },
+        ],
+        repaired: [],
+        needsPerson: [],
+        left: 0,
+      }),
+    ];
+    const facts = readFacts(entries, { queue: 'owner/repo', repo: 'owner/repo' });
+    expect(gateIds(facts)).toEqual(['3']);
+    expect(trueSentences(facts).find((sentence) => sentence.id === 'gate')?.text).toBe(
+      'SonarQube kept 3 out: 5% copies.',
+    );
+    expect(renderMarkdown(facts, { headline: 'Report', text: 'Text.' })).toContain(
+      '<details open><summary>Quality gate: 1</summary>',
+    );
+  });
+
+  it('leaves out each ready pull request once and never one on the train', () => {
+    const entries = [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', {
+        open: 3,
+        read: 3,
+        ready: [{ number: 1 }, { number: 2 }, { number: 3 }],
+        pulls: [{ number: 1 }, { number: 2 }, { number: 3 }],
+        heads: { 1: 'a', 2: 'b', 3: 'c' },
+        notReady: [{ number: 2, reason: 'draft' }],
+        clashes: [{ a: 2, b: 1, files: ['x.ts'] }],
+      }),
+      entry(3, '2024-01-01T22:02:00.000Z', 'train.done', {
+        outcome: 'ready',
+        branch: 'first-train/abc123def456',
+        sha: 'trainsha',
+        pull: 7,
+        ids: ['1'],
+        cars: [{ id: '1', numbers: [1], title: 'One' }],
+      }),
+    ];
+    const facts = readFacts(entries, { queue: 'owner/repo', repo: 'owner/repo' });
+    expect(facts.leftOut.map((item) => item.id)).toEqual(['2', '3']);
+    expect(facts.leftOut.find((item) => item.id === '2')?.reason).toBe('It clashes with 1 on the train');
+    expect(facts.leftOut.find((item) => item.id === '3')?.reason).toBe('It did not fit on this train');
+  });
+
+  it('keeps a decision when the ledger does not know who is ready at the end', () => {
+    const look = (known: boolean): Record<string, unknown> => ({
+      open: 2,
+      read: 2,
+      ready: [{ number: 1 }],
+      ...(known ? { pulls: [{ number: 1 }], heads: { 1: 'a' } } : {}),
+      notReady: [],
+      clashes: [],
+    });
+    const done = (seq: number) =>
+      entry(seq, '2024-01-01T22:02:00.000Z', 'round.done', {
+        outcome: 'not-ready',
+        needsPerson: [{ id: '1+2', kind: 'same-fix', reason: 'Both make the same fix.' }],
+        dropped: [],
+        repaired: [],
+        left: 0,
+      });
+    const older = readFacts(
+      [
+        entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+        entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', look(false)),
+        done(3),
+      ],
+      { queue: 'owner/repo', repo: 'owner/repo' },
+    );
+    expect(older.decisions).toHaveLength(1);
+    expect(older.noLongerNeeded).toHaveLength(0);
+    const current = readFacts(
+      [
+        entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+        entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', look(true)),
+        done(3),
+      ],
+      { queue: 'owner/repo', repo: 'owner/repo' },
+    );
+    expect(current.decisions).toHaveLength(0);
+    expect(current.noLongerNeeded).toHaveLength(1);
+  });
+
+  it('tells the true story for the valibot ledger', async () => {
+    const text = await readFile(new URL('../runs/2026-12-23-valibot/ledger.jsonl', import.meta.url), 'utf8');
+    const entries = text.trim().split('\n').map((line) => JSON.parse(line) as Entry);
+    const facts = readFacts(entries, { queue: 'open-circle/valibot', repo: 'rajkaria/valibot' });
+    expect(gateIds(facts)).toEqual(['1520', '1714', '1799', '1819', '1829', '1864']);
+    expect(trueSentences(facts).find((sentence) => sentence.id === 'gate')?.text).toBe(
+      'SonarQube kept 6 pull requests out: 1520, 1714, 1799, 1819, 1829 and 1864.',
+    );
+    const md = renderMarkdown(facts, defaultWords(facts));
+    expect(md).toContain('<details open><summary>Quality gate: 6</summary>');
+
+    const lastLook = entries.filter((item) => item.kind === 'round.looked').at(-1)!;
+    const ready = new Set((lastLook.pulls as { number: number }[]).map((item) => item.number));
+    const trainDone = [...entries].reverse().find((item) => item.kind === 'train.done')!;
+    const onTrain = new Set<number>();
+    for (const id of trainDone.ids as string[]) {
+      for (const part of id.split('+')) onTrain.add(Number(part));
+    }
+    const leftOutIds = facts.leftOut.map((item) => item.id);
+    expect(leftOutIds).toHaveLength(57);
+    expect(new Set(leftOutIds).size).toBe(leftOutIds.length);
+    expect(facts.leftOut.filter((item) => onTrain.has(Number(item.id)))).toHaveLength(0);
+    const leftOutReady = facts.leftOut.filter((item) => ready.has(Number(item.id)));
+    const onTrainReady = [...ready].filter((number) => onTrain.has(number)).length;
+    expect(leftOutReady).toHaveLength(18);
+    expect(onTrainReady).toBe(43);
+    expect(onTrainReady + leftOutReady.length).toBe(ready.size);
+    expect(facts.leftOut.find((item) => item.id === '1648')?.reason).toBe(
+      'Repaired with 1784, but the repaired pair clashes with 1800 and 1848, which are on the train',
+    );
+
+    expect(decisionCards(facts).some((card) => card.a === '1651' || card.b === '1651')).toBe(false);
+    expect(facts.noLongerNeeded).toHaveLength(1);
+    const notes = md.split('\n').filter((line) => line.includes('No longer needed'));
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain('No longer needed: 1651 and 1849, because 1651 is not ready any more:');
+
+    expect(trueSentences(facts).find((sentence) => sentence.id === 'hidden')?.text).toBe(
+      '3 pairs merge cleanly but fail tests together: 1648 with 1784, 1648+1784 with 1860, and 1846 with 1872.',
+    );
+    const oneTest = facts.hiddenPairs.find((pair) => pair.b === '1860')!;
+    expect(hiddenPairSentence(oneTest)).toBe(
+      '1648+1784 and 1860 merge without a conflict. Together they fail 1 test that passes for each one alone.',
+    );
+    expect(md).toContain('Together they fail 1 test that passes for each one alone.');
+    expect(facts.pullsClosed).toBe(19);
+    expect(md).toContain('30 opened, 19 closed');
   });
 });

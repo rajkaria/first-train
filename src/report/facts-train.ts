@@ -63,14 +63,52 @@ function readClashEdges(look: Obj, seq: number): ClashFact[] {
   return edges;
 }
 
-export function readQueue(entries: readonly Entry[]): { queue: QueueFacts; clashes: ClashFact[] } {
+export interface LookState {
+  known: boolean;
+  readyNumbers: number[];
+  notReady: { number: number; reason: string }[];
+  clashes: ClashFact[];
+  seq: number | null;
+}
+
+function itemNumber(item: unknown): number {
+  const record = obj(item);
+  const raw = record !== null ? record.number : item;
+  const text = str(raw);
+  if (text === '') return 0;
+  const value = Number(text);
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+export function readLook(entries: readonly Entry[]): { queue: QueueFacts; look: LookState } {
   let latest: Entry | null = null;
   for (const entry of entries) if (entry.kind === 'round.looked') latest = entry;
   if (latest === null) {
-    return { queue: { open: 0, read: 0, ready: 0, clashPairs: 0, clashingCars: 0, seq: null }, clashes: [] };
+    return {
+      queue: { open: 0, read: 0, ready: 0, clashPairs: 0, clashingCars: 0, seq: null },
+      look: { known: false, readyNumbers: [], notReady: [], clashes: [], seq: null },
+    };
   }
   const look = lookObj(latest);
   const clashes = readClashEdges(look, latest.seq);
+  const pulls = arr(look.pulls);
+  const heads = obj(look.heads);
+  const known = pulls.length > 0 && heads !== null && Object.keys(heads).length > 0;
+  const ready = new Set<number>();
+  if (known) {
+    for (const item of pulls) {
+      const number = itemNumber(item);
+      if (number > 0) ready.add(number);
+    }
+  }
+  const notReady: { number: number; reason: string }[] = [];
+  for (const item of arr(look.notReady)) {
+    const record = obj(item);
+    if (record === null) continue;
+    const number = itemNumber(record);
+    if (number <= 0) continue;
+    notReady.push({ number, reason: str(record.reason) || 'It was not ready.' });
+  }
   const endpoints = new Set<string>();
   for (const clash of clashes) {
     endpoints.add(clash.a);
@@ -80,7 +118,6 @@ export function readQueue(entries: readonly Entry[]): { queue: QueueFacts; clash
   const clashingCars =
     endpoints.size > 0 ? endpoints.size : numberFrom(look, ['clashingCars', 'carsClashing'], ['clashing']);
   return {
-    clashes,
     queue: {
       open: numberFrom(look, ['open'], []),
       read: numberFrom(look, ['read'], []),
@@ -89,7 +126,26 @@ export function readQueue(entries: readonly Entry[]): { queue: QueueFacts; clash
       clashingCars,
       seq: latest.seq,
     },
+    look: {
+      known,
+      readyNumbers: [...ready].sort((a, b) => a - b),
+      notReady,
+      clashes,
+      seq: latest.seq,
+    },
   };
+}
+
+export function readAttemptTrainNumbers(entries: readonly Entry[]): Set<number> {
+  let latest: Entry | null = null;
+  for (const entry of entries) if (entry.kind === 'train.done') latest = entry;
+  if (latest === null) for (const entry of entries) if (entry.kind === 'round.done') latest = entry;
+  const numbers = new Set<number>();
+  if (latest === null) return numbers;
+  const ids = arr(latest.ids).map(str).filter((id) => id !== '');
+  const cars = ids.length > 0 ? ids : arr(latest.cars).map(carId);
+  for (const id of cars) for (const number of idNumbers(id)) numbers.add(number);
+  return numbers;
 }
 
 function readChecks(entries: readonly Entry[], train: { sha: string; branch: string }): CheckFact[] {

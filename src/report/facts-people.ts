@@ -1,7 +1,8 @@
 import type { Entry } from '../ledger/ledger.js';
 import { joinWithAnd } from '../util/text.js';
-import { arr, carId, idNumbers, obj, str, strings, type Obj } from './facts-helpers.js';
-import type { LeftOutFact, RivalFact } from './facts-types.js';
+import { arr, carId, idNumbers, num, obj, str, strings, type Obj } from './facts-helpers.js';
+import type { LookState } from './facts-train.js';
+import type { DecisionFact, HiddenPairFact, LeftOutFact, RepairFact, RivalFact } from './facts-types.js';
 
 function pairParts(raw: Obj, id: string): { a: string; b: string } {
   const numbers = arr(raw.numbers).map((item) => str(item)).filter((item) => item !== '');
@@ -130,6 +131,7 @@ function addLeftOut(
   reason: string,
   seq: number,
   titles: Map<string, string>,
+  onTrain: ReadonlySet<number>,
   issues: string[] = [],
 ): void {
   if (id === '') return;
@@ -139,6 +141,7 @@ function addLeftOut(
     (numbers.length > 0 ? (titles.get(String(numbers[0])) ?? '') : '') ||
     '';
   for (const number of numbers) {
+    if (onTrain.has(number)) continue;
     const key = String(number);
     if (!map.has(key)) {
       map.set(key, { id: key, numbers: [number], title: titles.get(key) || title, reason, issues, seq });
@@ -149,44 +152,192 @@ function addLeftOut(
   }
 }
 
-export function readLeftOut(
-  entries: readonly Entry[],
+function addDropped(
+  map: Map<string, LeftOutFact>,
+  seq: number,
+  rawId: unknown,
+  rawWhy: unknown,
   titles: Map<string, string>,
-  rivals: readonly RivalFact[],
-): LeftOutFact[] {
-  const map = new Map<string, LeftOutFact>();
+  onTrain: ReadonlySet<number>,
+): void {
+  const id = carId(rawId);
+  if (idNumbers(id).length > 1) return;
+  const why = obj(rawWhy);
+  addLeftOut(map, id, whyText(rawWhy), seq, titles, onTrain, why === null ? [] : strings(why.issues));
+}
+
+export interface LeftOutContext {
+  look: LookState;
+  onTrain: ReadonlySet<number>;
+  hasTrain: boolean;
+  hiddenPairs: readonly HiddenPairFact[];
+  repairs: readonly RepairFact[];
+  decisions: readonly DecisionFact[];
+}
+
+function gateBlameMap(entries: readonly Entry[]): Map<number, Obj> {
+  const map = new Map<number, Obj>();
+  const put = (number: number, why: Obj): void => {
+    if (number > 0) map.set(number, why);
+  };
+  const addDrop = (rawId: unknown, rawWhy: unknown): void => {
+    const why = obj(rawWhy);
+    if (why === null || str(why.kind) !== 'gate') return;
+    const numbers = idNumbers(carId(rawId));
+    if (numbers.length === 1) put(numbers[0]!, why);
+  };
   for (const entry of entries) {
-    if (entry.kind === 'train.dropped') {
-      const id = carId(entry.id !== undefined ? entry.id : entry.car);
-      const why = obj(entry.why);
-      addLeftOut(map, id, whyText(entry.why), entry.seq, titles, why === null ? [] : strings(why.issues));
-    }
+    if (entry.kind === 'train.dropped') addDrop(entry.id !== undefined ? entry.id : entry.car, entry.why);
     if (entry.kind === 'round.done') {
       for (const item of arr(entry.dropped)) {
         const record = obj(item) ?? {};
-        const id = carId(record.id !== undefined ? record.id : record.car);
-        const why = obj(record.why);
-        addLeftOut(map, id, whyText(record.why ?? record.reason), entry.seq, titles, why === null ? [] : strings(why.issues));
+        addDrop(record.id !== undefined ? record.id : record.car, record.why);
       }
       for (const item of arr(entry.needsPerson)) {
-        const record = obj(item) ?? {};
-        const id = carId(record.id !== undefined ? record.id : record);
-        addLeftOut(map, id, str(record.reason) || whyText(record), entry.seq, titles);
-      }
-    }
-    if (entry.kind === 'round.looked') {
-      for (const item of arr(entry.notReady)) {
         const record = obj(item);
         if (record === null) continue;
-        addLeftOut(map, str(record.number), str(record.reason) || 'It was not ready.', entry.seq, titles);
+        const blame = num(record.gateBlame);
+        if (blame > 0 && !map.has(blame)) {
+          put(blame, { kind: 'gate', reason: str(record.reason) || 'The quality gate stopped it.' });
+        }
+      }
+    }
+    if (entry.kind === 'gate.blamed') {
+      const pull = num(entry.pullRequest);
+      if (pull > 0) put(pull, { kind: 'gate', reason: str(entry.reason) });
+    }
+    if (entry.kind === 'repair.done') {
+      const blame = num(entry.gateBlame);
+      if (blame > 0 && !map.has(blame)) {
+        put(blame, { kind: 'gate', reason: str(entry.reason) || 'The quality gate stopped it.' });
       }
     }
   }
-  for (const rival of rivals) {
-    for (const number of [rival.a, rival.b]) {
-      if (number !== '' && !map.has(number)) {
-        const reason = rival.why || 'A person must pick one of the two pull requests.';
-        addLeftOut(map, number, reason, rival.seq, titles);
+  return map;
+}
+
+function hiddenReason(
+  number: number,
+  hiddenPairs: readonly HiddenPairFact[],
+  onTrain: ReadonlySet<number>,
+): string | null {
+  const id = String(number);
+  for (const pair of hiddenPairs) {
+    let other = '';
+    if (pair.a === id && onTrain.has(Number(pair.b))) other = pair.b;
+    else if (pair.b === id && onTrain.has(Number(pair.a))) other = pair.a;
+    if (other === '') continue;
+    const count = pair.failures.length;
+    const what = count > 0 ? `fails ${count} ${count === 1 ? 'test' : 'tests'}` : 'fails';
+    return `${what} together with ${other}`;
+  }
+  return null;
+}
+
+function repairedPartners(repairs: readonly RepairFact[]): Map<number, string> {
+  const latest = new Map<string, RepairFact>();
+  for (const repair of repairs) latest.set(repair.id, repair);
+  const map = new Map<number, string>();
+  for (const repair of latest.values()) {
+    if (repair.outcome !== 'repaired') continue;
+    const numbers = idNumbers(repair.id);
+    if (numbers.length !== 2) continue;
+    map.set(numbers[0]!, String(numbers[1]));
+    map.set(numbers[1]!, String(numbers[0]));
+  }
+  return map;
+}
+
+function clashPartners(
+  number: number,
+  clashes: LookState['clashes'],
+  onTrain: ReadonlySet<number>,
+): number[] {
+  const out = new Set<number>();
+  for (const clash of clashes) {
+    if (clash.soft === true) continue;
+    const a = Number(clash.a);
+    const b = Number(clash.b);
+    if (a === number && onTrain.has(b)) out.add(b);
+    else if (b === number && onTrain.has(a)) out.add(a);
+  }
+  return [...out].sort((x, y) => x - y);
+}
+
+function decisionPartner(number: number, decisions: readonly DecisionFact[]): string | null {
+  const id = String(number);
+  for (const decision of decisions) {
+    if (decision.a === id) return decision.b;
+    if (decision.b === id) return decision.a;
+  }
+  return null;
+}
+
+function readyReason(
+  number: number,
+  context: LeftOutContext,
+  gates: Map<number, Obj>,
+  repaired: Map<number, string>,
+): string {
+  const gate = gates.get(number);
+  if (gate !== undefined) return whyText(gate);
+  const hidden = hiddenReason(number, context.hiddenPairs, context.onTrain);
+  if (hidden !== null) return hidden;
+  const partner = repaired.get(number);
+  if (partner !== undefined && !context.onTrain.has(Number(partner))) {
+    const clashSet = new Set<number>(clashPartners(number, context.look.clashes, context.onTrain));
+    for (const other of clashPartners(Number(partner), context.look.clashes, context.onTrain)) clashSet.add(other);
+    const clashNumbers = [...clashSet].sort((a, b) => a - b).map(String);
+    if (clashNumbers.length > 0) {
+      const are = clashNumbers.length === 1 ? 'is' : 'are';
+      return `Repaired with ${partner}, but the repaired pair clashes with ${joinWithAnd(clashNumbers)}, which ${are} on the train`;
+    }
+  }
+  const decided = decisionPartner(number, context.decisions);
+  if (decided !== null) return `It waits for a decision with ${decided}`;
+  const clashNumbers = clashPartners(number, context.look.clashes, context.onTrain).map(String);
+  if (clashNumbers.length > 0) return `It clashes with ${joinWithAnd(clashNumbers)} on the train`;
+  return 'It did not fit on this train';
+}
+
+export function readLeftOut(
+  entries: readonly Entry[],
+  titles: Map<string, string>,
+  context: LeftOutContext,
+): LeftOutFact[] {
+  const map = new Map<string, LeftOutFact>();
+  const gates = gateBlameMap(entries);
+  const repaired = repairedPartners(context.repairs);
+  const lookSeq = context.look.seq ?? entries[entries.length - 1]?.seq ?? 0;
+  if (context.hasTrain) {
+    for (const number of context.look.readyNumbers) {
+      if (context.onTrain.has(number)) continue;
+      addLeftOut(map, String(number), readyReason(number, context, gates, repaired), lookSeq, titles, context.onTrain);
+    }
+  }
+  for (const [number, why] of gates) {
+    addLeftOut(map, String(number), whyText(why), lookSeq, titles, context.onTrain, strings(why.issues));
+  }
+  for (const item of context.look.notReady) {
+    addLeftOut(map, String(item.number), item.reason, lookSeq, titles, context.onTrain);
+  }
+  if (!context.look.known) {
+    for (const entry of entries) {
+      if (entry.kind === 'train.dropped') {
+        addDropped(map, entry.seq, entry.id !== undefined ? entry.id : entry.car, entry.why, titles, context.onTrain);
+      }
+      if (entry.kind === 'round.done') {
+        for (const item of arr(entry.dropped)) {
+          const record = obj(item) ?? {};
+          addDropped(
+            map,
+            entry.seq,
+            record.id !== undefined ? record.id : record.car,
+            record.why ?? record.reason,
+            titles,
+            context.onTrain,
+          );
+        }
       }
     }
   }

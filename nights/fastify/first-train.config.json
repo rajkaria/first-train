@@ -3,6 +3,8 @@
   "queue": "fastify/fastify",
   "base": "main",
   "syncBase": true,
+  "maxCars": 40,
+  "budgetUsd": { "night": 1.5, "repair": 0.5 },
   "node": "24",
   "setup": [
     "npm install --ignore-scripts"

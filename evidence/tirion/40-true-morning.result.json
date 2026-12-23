@@ -1,0 +1,17 @@
+{
+  "task": "40-true-morning",
+  "model": "deepseek-flash",
+  "exit": 1,
+  "startedAt": "2026-12-23T03:04:22.112Z",
+  "seconds": 573,
+  "usd": 0.158347,
+  "inputTokens": 5273019,
+  "outputTokens": 72027,
+  "tools": {
+    "calls": 58,
+    "successes": 56,
+    "errors": 2,
+    "denials": 0
+  },
+  "error": "No space left on device (os error 28)"
+}
