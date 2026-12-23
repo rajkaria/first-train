@@ -64,6 +64,7 @@ You can also work on a fork and read the queue of the original: set `repo` to th
 - merge into your main branch
 - push to a contributor's branch, or comment on their pull request
 - run code from a pull request on the machine that holds your keys. It runs in GitHub Actions, in a workflow without secrets
+- board a pull request that changes anything in `.github/`. A pushed branch can start its own workflows, so those are for a person
 - skip, delete or weaken a test. A repair that loses a test line of either side is refused
 - lower the quality gate
 - choose between two people's fixes
@@ -94,7 +95,7 @@ On 23 December 2026 the crew ran from 01:30 to 08:15 India time on a fork of val
 
 The best find: 1648 and 1784 merge without a conflict and each one is green alone. Together they fail 4 tests. The crew found the two inside a train, proved it with three runs, and Tirion repaired it.
 
-Most of the work was done by 03:15. After that the queue changed only now and then: the crew built more trains at 03:53 and between 05:31 and 06:35, and the rest is looking, seeing nothing new, and waiting. The morning report also had three mistakes, which we fixed afterwards. The log, the report as it was, and the list of its mistakes are in [runs](runs), unedited.
+Most of the work was done by 03:15. After that the queue changed only now and then: the crew built more trains at 03:53 and between 05:31 and 06:35, and the rest is looking, seeing nothing new, and waiting. The morning report also had three mistakes, and one pull request on the train changed a workflow file, which our own rules do not allow. Both are fixed since. With the rule the train would have had 42. The log, the report as it was, and the list of its mistakes are in [runs](runs), unedited.
 
 ## How it is built
 
