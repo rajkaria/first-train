@@ -1,8 +1,9 @@
 import type { Entry } from '../ledger/ledger.js';
 import { entryKey } from '../ledger/keys.js';
 import { spendSummary } from '../crew/budget.js';
+import { GAP_MS } from '../crew/night-clock.js';
 import { arr, idNumbers, num, obj, roundUsd, str, strings } from './facts-helpers.js';
-import type { ClashFact, ErrorFact, Facts, GapFact, RefusedFact, RepairFact, RoleSpend } from './facts-types.js';
+import type { ClashFact, ErrorFact, Facts, GapFact, NoAnswerFact, RefusedFact, RepairFact, RoleSpend, StopFact } from './facts-types.js';
 
 function refusedFact(entry: Entry): RefusedFact {
   return {
@@ -143,6 +144,7 @@ export function readTimes(entries: readonly Entry[]): {
   hoursRunning: number;
   gaps: GapFact[];
   gapSeconds: number;
+  stops: StopFact[];
   restarts: number;
   restartsSeq: number | null;
   longestSilence: Facts['longestSilence'];
@@ -172,8 +174,46 @@ export function readTimes(entries: readonly Entry[]): {
       from: str(entry.from),
       to: str(entry.to),
       seconds: Math.max(0, num(entry.seconds)),
+      cause: 'sleep',
       seq: entry.seq,
     }));
+  const stops: StopFact[] = [];
+  for (let index = 1; index < entries.length; index += 1) {
+    const entry = entries[index]!;
+    if (entry.kind !== 'night.start') continue;
+    const previous = entries[index - 1]!;
+    if (entry.restart !== true && previous.kind !== 'night.stopped') continue;
+    const fromMs = Date.parse(previous.at);
+    const toMs = Date.parse(entry.at);
+    if (!Number.isFinite(fromMs) || !Number.isFinite(toMs)) continue;
+    const spanMs = toMs - fromMs;
+    if (spanMs <= GAP_MS) continue;
+    let coveredMs = 0;
+    for (const gap of gaps) {
+      const gapFrom = Date.parse(gap.from);
+      const gapTo = Date.parse(gap.to);
+      if (!Number.isFinite(gapFrom) || !Number.isFinite(gapTo)) continue;
+      const overlap = Math.max(0, Math.min(toMs, gapTo) - Math.max(fromMs, gapFrom));
+      coveredMs += overlap;
+    }
+    const freeMs = Math.max(0, spanMs - coveredMs);
+    if (freeMs <= GAP_MS) continue;
+    gaps.push({
+      from: previous.at,
+      to: entry.at,
+      seconds: Math.round(freeMs / 1000),
+      cause: 'stopped',
+      seq: entry.seq,
+    });
+    if (previous.kind === 'night.stopped') {
+      stops.push({
+        from: previous.at,
+        to: entry.at,
+        seconds: Math.round(spanMs / 1000),
+        seq: entry.seq,
+      });
+    }
+  }
   const gapSeconds = gaps.reduce((sum, gap) => sum + gap.seconds, 0);
   const hours = Math.max(0, wallHours - gapSeconds / 3600);
   const lastStart = starts[starts.length - 1];
@@ -214,11 +254,23 @@ export function readTimes(entries: readonly Entry[]): {
     hoursRunning: Number(hours.toFixed(2)),
     gaps,
     gapSeconds,
+    stops,
     restarts,
     restartsSeq,
     longestSilence,
     rounds: { total, nothingNew, seqs },
   };
+}
+
+export function readNoAnswer(entries: readonly Entry[]): NoAnswerFact[] {
+  const counts = new Map<string, number>();
+  for (const entry of entries) {
+    if (entry.kind !== 'agent.refused') continue;
+    if (!/did not answer/i.test(str(entry.reason))) continue;
+    const role = str(entry.role);
+    counts.set(role, (counts.get(role) ?? 0) + 1);
+  }
+  return [...counts.entries()].map(([role, count]) => ({ role, count }));
 }
 
 export function readCutOff(entries: readonly Entry[]): boolean {

@@ -273,18 +273,93 @@ function decisionPartner(number: number, decisions: readonly DecisionFact[]): st
   return null;
 }
 
+function snapshotFor(
+  entries: readonly Entry[],
+  number: number,
+  seq: number,
+  containing: Entry | null,
+): { base: string; head: string } {
+  let source: Entry | null = containing;
+  if (source === null) {
+    source = entries.find((entry) => entry.kind === 'round.done' && entry.seq > seq) ?? null;
+  }
+  if (source === null) {
+    for (const entry of entries) {
+      if (entry.kind === 'round.looked' && entry.seq <= seq) source = entry;
+    }
+  }
+  if (source === null) return { base: '', head: '' };
+  const heads = obj(source.heads);
+  return { base: str(source.baseSha), head: str(heads?.[String(number)]) };
+}
+
+function staleReasons(entries: readonly Entry[], look: LookState): Map<number, string> {
+  const map = new Map<number, string>();
+  const consider = (
+    rawId: unknown,
+    rawWhy: unknown,
+    seq: number,
+    containing: Entry | null,
+  ): void => {
+    const why = obj(rawWhy);
+    if (why === null || str(why.kind) !== 'stale') return;
+    const numbers = idNumbers(carId(rawId));
+    if (numbers.length !== 1) return;
+    const number = numbers[0]!;
+    const failures = strings(why.failures);
+    if (failures.length === 0) return;
+    const snapshot = snapshotFor(entries, number, seq, containing);
+    const lastHead = look.heads[String(number)] ?? '';
+    if (look.baseSha === '' || lastHead === '') return;
+    if (snapshot.base !== look.baseSha || snapshot.head !== lastHead) return;
+    const tests = failures.filter((failure) => failure.includes(' > ')).length;
+    const checks = [...new Set(failures.filter((failure) => !failure.includes(' > ')))];
+    const parts: string[] = [];
+    if (tests > 0) parts.push(`${tests} ${tests === 1 ? 'test' : 'tests'}`);
+    if (checks.length > 0) parts.push(`the ${joinWithAnd(checks)} ${checks.length === 1 ? 'check' : 'checks'}`);
+    map.set(number, `It fails ${joinWithAnd(parts)} by itself`);
+  };
+  for (const entry of entries) {
+    if (entry.kind === 'train.dropped') {
+      consider(entry.id !== undefined ? entry.id : entry.car, entry.why, entry.seq, null);
+    }
+    if (entry.kind === 'round.done') {
+      for (const item of arr(entry.dropped)) {
+        const record = obj(item) ?? {};
+        const rawId = record.id !== undefined ? record.id : record.car;
+        const rawWhy = record.why ?? record.reason;
+        consider(rawId, rawWhy, entry.seq, entry);
+      }
+    }
+  }
+  return map;
+}
+
 function readyReason(
   number: number,
   context: LeftOutContext,
   gates: Map<number, Obj>,
   repaired: Map<number, string>,
+  stale: Map<number, string>,
 ): string {
   const gate = gates.get(number);
   if (gate !== undefined) return whyText(gate);
+  const staleReason = stale.get(number);
+  if (staleReason !== undefined) return staleReason;
   const hidden = hiddenReason(number, context.hiddenPairs, context.onTrain);
   if (hidden !== null) return hidden;
   const partner = repaired.get(number);
   if (partner !== undefined && !context.onTrain.has(Number(partner))) {
+    const partnerNumbers = new Set([String(number), partner]);
+    for (const pair of context.hiddenPairs) {
+      const droppedNumbers = idNumbers(pair.dropped).map(String);
+      if (droppedNumbers.length !== 2 || !droppedNumbers.every((item) => partnerNumbers.has(item))) continue;
+      const keptNumber = Number(pair.kept);
+      if (!Number.isFinite(keptNumber) || !context.onTrain.has(keptNumber)) continue;
+      const count = pair.failures.length;
+      const what = count > 0 ? `fails ${count} ${count === 1 ? 'test' : 'tests'}` : 'fails';
+      return `Repaired with ${partner}, but the repaired pair ${what} together with ${pair.kept}, which is on the train`;
+    }
     const clashSet = new Set<number>(clashPartners(number, context.look.clashes, context.onTrain));
     for (const other of clashPartners(Number(partner), context.look.clashes, context.onTrain)) clashSet.add(other);
     const clashNumbers = [...clashSet].sort((a, b) => a - b).map(String);
@@ -308,11 +383,12 @@ export function readLeftOut(
   const map = new Map<string, LeftOutFact>();
   const gates = gateBlameMap(entries);
   const repaired = repairedPartners(context.repairs);
+  const stale = staleReasons(entries, context.look);
   const lookSeq = context.look.seq ?? entries[entries.length - 1]?.seq ?? 0;
   if (context.hasTrain) {
     for (const number of context.look.readyNumbers) {
       if (context.onTrain.has(number)) continue;
-      addLeftOut(map, String(number), readyReason(number, context, gates, repaired), lookSeq, titles, context.onTrain);
+      addLeftOut(map, String(number), readyReason(number, context, gates, repaired, stale), lookSeq, titles, context.onTrain);
     }
   }
   for (const [number, why] of gates) {

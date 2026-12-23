@@ -1,0 +1,16 @@
+{
+  "task": "45-stop-is-not-sleep",
+  "model": "deepseek-flash",
+  "exit": 1,
+  "startedAt": "2026-12-23T08:01:32.783Z",
+  "seconds": 216,
+  "usd": 0.022968,
+  "inputTokens": 560567,
+  "outputTokens": 7025,
+  "tools": {
+    "calls": 14,
+    "successes": 13,
+    "errors": 0,
+    "denials": 0
+  }
+}

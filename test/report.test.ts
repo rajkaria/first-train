@@ -1065,6 +1065,193 @@ describe('morning report', () => {
     expect(sameHtml).toContain('href="https://github.com/rajkaria/valibot/pull/1741"');
   });
 
+  it('counts a restart pause as a gap and reports stops and silent agents', () => {
+    const entries = [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', { open: 0, read: 0, ready: [], clashes: [] }),
+      entry(3, '2024-01-01T22:10:00.000Z', 'night.stopped', { reason: 'signal' }),
+      entry(4, '2024-01-01T22:20:00.000Z', 'night.start', { restart: true, config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(5, '2024-01-01T22:20:05.000Z', 'agent.refused', { role: 'dispatcher', reason: 'The agent did not answer in 90 seconds.' }),
+      entry(6, '2024-01-01T23:00:00.000Z', 'night.stopped', { reason: 'signal' }),
+      entry(7, '2024-01-01T23:00:03.000Z', 'night.start', { restart: true, config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(8, '2024-01-02T00:20:00.000Z', 'night.done', { rounds: 1 }),
+    ];
+    const facts = readFacts(entries, { queue: 'owner/repo', repo: 'owner/repo' });
+    expect(facts.gaps).toHaveLength(1);
+    expect(facts.gaps[0]?.seconds).toBe(600);
+    expect(facts.gapSeconds).toBe(600);
+    expect(facts.stops).toHaveLength(1);
+    expect(facts.hoursRunning).toBe(2.17);
+    expect(facts.noAnswer).toEqual([{ role: 'dispatcher', count: 1 }]);
+    const words = { headline: 'Report', text: 'Text.' };
+    const md = renderMarkdown(facts, words);
+    expect(md).toContain('The run was stopped for 10 minutes, then it was started again.');
+    expect(md).toContain('The Dispatcher did not answer once. Code decided instead.');
+    expect(md).toContain('1 gap, 600 seconds');
+  });
+
+  it('does not count a pause twice when a clock gap covers it', () => {
+    const entries = [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'night.gap', {
+        from: '2024-01-01T22:01:00.000Z',
+        to: '2024-01-01T22:20:00.000Z',
+        seconds: 1140,
+      }),
+      entry(3, '2024-01-01T22:10:00.000Z', 'night.stopped', { reason: 'signal' }),
+      entry(4, '2024-01-01T22:20:00.000Z', 'night.start', { restart: true, config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(5, '2024-01-02T06:00:00.000Z', 'night.done', { rounds: 1 }),
+    ];
+    const facts = readFacts(entries, { queue: 'owner/repo', repo: 'owner/repo' });
+    expect(facts.gapSeconds).toBe(1140);
+  });
+
+  it('treats a proven hidden pair with failed tests on both sides as both-needed', () => {
+    const failures = ['test/a.test.ts > fails alone'];
+    const entries = [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', {
+        open: 2,
+        read: 2,
+        ready: [{ number: 1, title: 'One' }, { number: 2, title: 'Two' }],
+        notReady: [],
+        clashes: [],
+      }),
+      entry(3, '2024-01-01T22:02:00.000Z', 'train.dropped', {
+        id: '2',
+        why: {
+          kind: 'hidden-pair',
+          with: '1',
+          failures,
+          runs: [
+            { cars: ['1'], light: 'green', url: 'u1', failures: [] },
+            { cars: ['2'], light: 'green', url: 'u2', failures: [] },
+            { cars: ['1', '2'], light: 'red', url: 'u3', failures },
+          ],
+        },
+      }),
+      entry(4, '2024-01-01T22:03:00.000Z', 'round.done', {
+        outcome: 'not-ready',
+        dropped: [],
+        repaired: [],
+        left: 0,
+        needsPerson: [
+          {
+            id: '1+2',
+            kind: 'same-fix',
+            reason: 'Both make the same fix.',
+            crossSentence: '1 fails 5 tests of 2. 2 fails 5 tests of 1.',
+          },
+        ],
+      }),
+    ];
+    const facts = readFacts(entries, { queue: 'owner/repo', repo: 'owner/repo' });
+    const decision = facts.decisions[0];
+    expect(decision?.kind).toBe('both-needed');
+    expect(decision?.reason).toBe(
+      'They merge without a conflict, each passes alone, and each fails tests of the other. They are not the same change.',
+    );
+    expect(decision?.action).toBe('Keep both and fix the tests that fail together, or pick one.');
+    expect(decision?.cross?.codeATestsB).toBe('fails 5');
+    expect(decision?.cross?.codeBTestsA).toBe('fails 5');
+    const sentences = trueSentences(facts);
+    expect(sentences.find((item) => item.id === 'same-fix')).toBeUndefined();
+    expect(sentences.find((item) => item.id === 'decide')?.text).toBe('1 pair needs your decision.');
+    const md = renderMarkdown(facts, { headline: 'Report', text: 'Text.' });
+    expect(md).toContain('They are not the same change.');
+    expect(md).toContain('Keep both and fix the tests that fail together, or pick one.');
+    expect(md).toContain('| code of 1 | passes | fails 5 |');
+  });
+
+  it('names the hidden pair that keeps a repaired pair off the train', () => {
+    const failures = ['test/a.test.ts > one', 'test/a.test.ts > two'];
+    const entries = [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', {
+        open: 3,
+        read: 3,
+        pulls: [{ number: 1 }, { number: 2 }, { number: 3 }],
+        heads: { 1: 'a', 2: 'b', 3: 'c' },
+        baseSha: 'base',
+        ready: [{ number: 1, title: 'One' }, { number: 2, title: 'Two' }, { number: 3, title: 'Three' }],
+        notReady: [],
+        clashes: [],
+      }),
+      entry(3, '2024-01-01T22:02:00.000Z', 'repair.done', {
+        id: '2+3',
+        outcome: 'repaired',
+        how: 'tirion',
+        files: [],
+        attempts: [],
+      }),
+      entry(4, '2024-01-01T22:03:00.000Z', 'train.dropped', {
+        id: '2',
+        why: { kind: 'hidden-pair', with: '1', failures },
+      }),
+      entry(5, '2024-01-01T22:04:00.000Z', 'train.dropped', {
+        id: '2+3',
+        why: { kind: 'hidden-pair', with: '1', failures },
+      }),
+      entry(6, '2024-01-01T22:05:00.000Z', 'train.done', {
+        outcome: 'ready',
+        branch: 'first-train/abc123def456',
+        sha: 'trainsha',
+        pull: 7,
+        ids: ['1'],
+        cars: [{ id: '1', numbers: [1], title: 'One' }],
+      }),
+    ];
+    const facts = readFacts(entries, { queue: 'owner/repo', repo: 'owner/repo' });
+    expect(facts.leftOut.find((item) => item.id === '3')?.reason).toBe(
+      'Repaired with 2, but the repaired pair fails 2 tests together with 1, which is on the train',
+    );
+    expect(facts.leftOut.find((item) => item.id === '2')?.reason).toBe('fails 2 tests together with 1');
+  });
+
+  it('says a ready pull request fails a test by itself when its drop is current', () => {
+    const build = (head: string): Entry[] => [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', {
+        open: 2,
+        read: 2,
+        pulls: [{ number: 5 }, { number: 6 }],
+        baseSha: 'base',
+        heads: { 5: 'old-head', 6: 'six' },
+        ready: [{ number: 5, title: 'Five' }, { number: 6, title: 'Six' }],
+        notReady: [],
+        clashes: [{ a: 5, b: 6, files: ['x.ts'] }],
+      }),
+      entry(3, '2024-01-01T22:02:00.000Z', 'train.dropped', {
+        id: '5',
+        why: { kind: 'stale', failures: ['test/a.test.ts > fails alone'] },
+      }),
+      entry(4, '2024-01-01T22:03:00.000Z', 'train.done', {
+        outcome: 'ready',
+        branch: 'first-train/abc123def456',
+        sha: 'trainsha',
+        pull: 7,
+        ids: ['6'],
+        cars: [{ id: '6', numbers: [6], title: 'Six' }],
+      }),
+      entry(5, '2024-01-01T22:04:00.000Z', 'round.looked', {
+        open: 2,
+        read: 2,
+        pulls: [{ number: 5 }, { number: 6 }],
+        baseSha: 'base',
+        heads: { 5: head, 6: 'six' },
+        ready: [{ number: 5, title: 'Five' }, { number: 6, title: 'Six' }],
+        notReady: [],
+        clashes: [{ a: 5, b: 6, files: ['x.ts'] }],
+      }),
+    ];
+    const current = readFacts(build('old-head'), { queue: 'owner/repo', repo: 'owner/repo' });
+    expect(current.leftOut.find((item) => item.id === '5')?.reason).toBe('It fails 1 test by itself');
+    const md = renderMarkdown(current, { headline: 'Report', text: 'Text.' });
+    expect(md).toContain('<details open><summary>Fails on its own: 1</summary>');
+    const moved = readFacts(build('new-head'), { queue: 'owner/repo', repo: 'owner/repo' });
+    expect(moved.leftOut.find((item) => item.id === '5')?.reason).toBe('It clashes with 6 on the train');
+  });
+
   it('names at most two corrections and counts the rest', () => {
     const leftOut = ['1520', '1521', '1522', '1523', '1524', '1525', '1526'].map((id) => ({
       kind: 'car',
@@ -1192,6 +1379,51 @@ describe('true morning on the real ledger', () => {
     expect(current.noLongerNeeded).toHaveLength(1);
   });
 
+  it('tells the true story for the fastify ledger', async () => {
+    const text = await readFile(new URL('../runs/2026-12-23-fastify-2/ledger.jsonl', import.meta.url), 'utf8');
+    const entries = text.trim().split('\n').map((line) => JSON.parse(line) as Entry);
+    const facts = readFacts(entries, { queue: 'fastify/fastify', repo: 'rajkaria/fastify' });
+    expect(facts.gaps).toHaveLength(1);
+    expect(facts.gapSeconds).toBe(3176);
+    expect(facts.hoursRunning).toBe(1.83);
+    expect(facts.stops).toHaveLength(1);
+    expect(facts.noAnswer).toEqual([{ role: 'dispatcher', count: 2 }]);
+    const md = renderMarkdown(facts, defaultWords(facts));
+    expect(md).toContain('The run was stopped for 53 minutes, then it was started again.');
+    expect(md).toContain(
+      '1 gap, 3176 seconds in all. The run was not running then, and the hours running leave it out.',
+    );
+    expect(md).toContain('The Dispatcher did not answer 2 times. Code decided instead.');
+    expect(md).not.toContain('Nothing went wrong this run.');
+    const both = facts.decisions.find((item) => item.id === '7275+7389');
+    expect(both?.kind).toBe('both-needed');
+    expect(both?.reason).toBe(
+      'They merge without a conflict, each passes alone, and each fails tests of the other. They are not the same change.',
+    );
+    expect(both?.action).toBe('Keep both and fix the tests that fail together, or pick one.');
+    expect(both?.cross?.codeATestsB).toBe('fails 5');
+    expect(both?.cross?.codeBTestsA).toBe('fails 5');
+    const same = trueSentences(facts).find((item) => item.id === 'same-fix')?.text ?? '';
+    expect(same).not.toContain('7275');
+    expect(same).not.toContain('7389');
+    expect(facts.leftOut.find((item) => item.id === '7450')?.reason).toBe(
+      'Repaired with 7389, but the repaired pair fails 8 tests together with 7275, which is on the train',
+    );
+    expect(facts.leftOut.find((item) => item.id === '7389')?.reason).toBe('fails 8 tests together with 7275');
+    expect(facts.leftOut.find((item) => item.id === '7219')?.reason).toBe('It fails 1 test by itself');
+    const lastLook = entries.filter((item) => item.kind === 'round.looked').at(-1)!;
+    const ready = new Set((lastLook.pulls as { number: number }[]).map((item) => item.number));
+    const trainDone = [...entries].reverse().find((item) => item.kind === 'train.done')!;
+    const onTrain = new Set<number>();
+    for (const id of trainDone.ids as string[]) for (const part of id.split('+')) onTrain.add(Number(part));
+    const leftOutReady = facts.leftOut.filter((item) => ready.has(Number(item.id)));
+    const onTrainReady = [...ready].filter((number) => onTrain.has(number));
+    expect([...ready].filter((n) => onTrain.has(n)).length).toBe(41);
+    expect(leftOutReady).toHaveLength(41);
+    expect(onTrainReady.length + leftOutReady.length).toBe(ready.size);
+    expect(new Set(facts.leftOut.map((item) => item.id)).size).toBe(facts.leftOut.length);
+  });
+
   it('tells the true story for the valibot ledger', async () => {
     const text = await readFile(new URL('../runs/2026-12-23-valibot/ledger.jsonl', import.meta.url), 'utf8');
     const entries = text.trim().split('\n').map((line) => JSON.parse(line) as Entry);
@@ -1239,5 +1471,97 @@ describe('true morning on the real ledger', () => {
     expect(md).toContain('Together they fail 1 test that passes for each one alone.');
     expect(facts.pullsClosed).toBe(19);
     expect(md).toContain('30 opened, 19 closed');
+    expect(facts.noAnswer).toEqual([{ role: 'dispatcher', count: 3 }]);
+    expect(md).toContain('The Dispatcher did not answer 3 times. Code decided instead.');
+    expect(facts.leftOut.find((item) => item.id === '1741')?.reason).toBe('It fails the types check by itself');
+    expect(md).toContain('It fails the types check by itself');
+  });
+
+  it('says a clock gap was sleep and a stop gap was not running', () => {
+    const base = (seq: number, at: string): Entry =>
+      entry(seq, at, 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } });
+    const sleepEntries = [
+      base(1, '2024-01-01T22:00:00.000Z'),
+      entry(2, '2024-01-01T22:01:00.000Z', 'night.gap', {
+        from: '2024-01-01T22:01:00.000Z',
+        to: '2024-01-01T22:11:00.000Z',
+        seconds: 600,
+      }),
+      entry(3, '2024-01-02T06:00:00.000Z', 'night.done', { rounds: 1 }),
+    ];
+    const sleepFacts = readFacts(sleepEntries, { queue: 'owner/repo', repo: 'owner/repo' });
+    expect(sleepFacts.gaps[0]?.cause).toBe('sleep');
+    const sleepMd = renderMarkdown(sleepFacts, { headline: 'Report', text: 'Text.' });
+    expect(sleepMd).toContain(
+      '1 gap, 600 seconds in all. The computer slept through them, and the hours running leave them out.',
+    );
+
+    const stopEntries = [
+      base(1, '2024-01-01T22:00:00.000Z'),
+      entry(2, '2024-01-01T22:10:00.000Z', 'night.stopped', { reason: 'signal' }),
+      entry(3, '2024-01-01T22:20:00.000Z', 'night.start', {
+        restart: true,
+        config: { queue: 'owner/repo', repo: 'owner/repo' },
+      }),
+      entry(4, '2024-01-01T23:00:00.000Z', 'night.done', { rounds: 1 }),
+    ];
+    const stopFacts = readFacts(stopEntries, { queue: 'owner/repo', repo: 'owner/repo' });
+    expect(stopFacts.gaps[0]?.cause).toBe('stopped');
+    const stopMd = renderMarkdown(stopFacts, { headline: 'Report', text: 'Text.' });
+    expect(stopMd).toContain(
+      '1 gap, 600 seconds in all. The run was not running then, and the hours running leave it out.',
+    );
+
+    const bothEntries = [
+      base(1, '2024-01-01T22:00:00.000Z'),
+      entry(2, '2024-01-01T22:01:00.000Z', 'night.gap', {
+        from: '2024-01-01T22:01:00.000Z',
+        to: '2024-01-01T22:11:00.000Z',
+        seconds: 600,
+      }),
+      entry(3, '2024-01-01T22:20:00.000Z', 'night.stopped', { reason: 'signal' }),
+      entry(4, '2024-01-01T22:30:00.000Z', 'night.start', {
+        restart: true,
+        config: { queue: 'owner/repo', repo: 'owner/repo' },
+      }),
+      entry(5, '2024-01-01T23:00:00.000Z', 'night.done', { rounds: 1 }),
+    ];
+    const bothFacts = readFacts(bothEntries, { queue: 'owner/repo', repo: 'owner/repo' });
+    const bothMd = renderMarkdown(bothFacts, { headline: 'Report', text: 'Text.' });
+    expect(bothMd).toContain(
+      'Some are times the computer slept, some are times the run was not running. The hours running leave them out.',
+    );
+  });
+
+  it('names check failures by check and test failures by count', () => {
+    const build = (failures: string[]): Entry[] => [
+      entry(1, '2024-01-01T22:00:00.000Z', 'night.start', { config: { queue: 'owner/repo', repo: 'owner/repo' } }),
+      entry(2, '2024-01-01T22:01:00.000Z', 'round.looked', {
+        open: 2,
+        read: 2,
+        pulls: [{ number: 5 }, { number: 6 }],
+        baseSha: 'base',
+        heads: { 5: 'five', 6: 'six' },
+        ready: [{ number: 5, title: 'Five' }, { number: 6, title: 'Six' }],
+        notReady: [],
+        clashes: [{ a: 5, b: 6, files: ['x.ts'] }],
+      }),
+      entry(3, '2024-01-01T22:02:00.000Z', 'train.dropped', { id: '5', why: { kind: 'stale', failures } }),
+      entry(4, '2024-01-01T22:03:00.000Z', 'train.done', {
+        outcome: 'ready',
+        branch: 'first-train/abc123def456',
+        sha: 'trainsha',
+        pull: 7,
+        ids: ['6'],
+        cars: [{ id: '6', numbers: [6], title: 'Six' }],
+      }),
+    ];
+    const reason = (failures: string[]): string | undefined =>
+      readFacts(build(failures), { queue: 'owner/repo', repo: 'owner/repo' }).leftOut.find((item) => item.id === '5')
+        ?.reason;
+    expect(reason(['test/a.test.ts > fails alone'])).toBe('It fails 1 test by itself');
+    expect(reason(['types'])).toBe('It fails the types check by itself');
+    expect(reason(['lint', 'types'])).toBe('It fails the lint and types checks by itself');
+    expect(reason(['test/a.test.ts > fails alone', 'types'])).toBe('It fails 1 test and the types check by itself');
   });
 });

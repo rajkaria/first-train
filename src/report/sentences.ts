@@ -67,10 +67,17 @@ export function sameFixPairs(facts: Facts): { a: string; b: string }[] {
     seen.add(key);
     pairs.push({ a, b });
   };
+  const bothNeeded = new Set<string>();
   for (const decision of facts.decisions) {
-    if (decision.kind === 'same-fix') add(decision.a, decision.b);
+    const key = decision.a <= decision.b ? `${decision.a}+${decision.b}` : `${decision.b}+${decision.a}`;
+    if (decision.kind === 'both-needed') bothNeeded.add(key);
+    else if (decision.kind === 'same-fix') add(decision.a, decision.b);
   }
-  for (const rival of facts.rivals) add(rival.a, rival.b);
+  for (const rival of facts.rivals) {
+    const key = rival.a <= rival.b ? `${rival.a}+${rival.b}` : `${rival.b}+${rival.a}`;
+    if (bothNeeded.has(key)) continue;
+    add(rival.a, rival.b);
+  }
   return pairs;
 }
 

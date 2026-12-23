@@ -43,6 +43,9 @@ function classify(reason: string, base: string): Kind {
   if (lower.includes('quality gate') || lower.startsWith('it was left out')) {
     return { key: 'gate', label: 'Quality gate', open: true };
   }
+  if (lower.startsWith('it fails ') && lower.includes('by itself')) {
+    return { key: 'stale', label: 'Fails on its own', open: true };
+  }
   if (lower.startsWith('it fails with ')) {
     return { key: 'crowd', label: 'Crowd', open: true };
   }

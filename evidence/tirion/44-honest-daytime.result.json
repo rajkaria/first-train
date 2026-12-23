@@ -1,0 +1,16 @@
+{
+  "task": "44-honest-daytime",
+  "model": "deepseek-flash",
+  "exit": 1,
+  "startedAt": "2026-12-23T07:48:05.066Z",
+  "seconds": 648,
+  "usd": 0.117338,
+  "inputTokens": 5083291,
+  "outputTokens": 46190,
+  "tools": {
+    "calls": 51,
+    "successes": 49,
+    "errors": 0,
+    "denials": 0
+  }
+}

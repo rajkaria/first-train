@@ -1,5 +1,5 @@
 import type { Entry } from '../ledger/ledger.js';
-import { readCutOff, readErrors, readPulls, readRefused, readSpend, readTimes, readWords, markRepaired } from './facts-counts.js';
+import { readCutOff, readErrors, readNoAnswer, readPulls, readRefused, readSpend, readTimes, readWords, markRepaired } from './facts-counts.js';
 import { readDecisions } from './facts-decisions.js';
 import { str } from './facts-helpers.js';
 import { readCorrections } from './facts-corrections.js';
@@ -32,6 +32,7 @@ export function readFacts(entries: readonly Entry[], options: { queue: string; r
     rivals,
     onTrain,
     look,
+    hiddenPairs,
   );
   const leftOut = readLeftOut(entries, titleMaps.titles, {
     look,
@@ -85,6 +86,7 @@ export function readFacts(entries: readonly Entry[], options: { queue: string; r
     questionsToModels: spend.byRole.reduce((sum, role) => sum + role.calls, 0),
     errors,
     unanswered: readUnanswered(entries),
+    noAnswer: readNoAnswer(entries),
     words,
     empty,
   };

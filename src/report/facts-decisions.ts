@@ -1,7 +1,7 @@
 import type { Entry } from '../ledger/ledger.js';
 import { arr, carId, idNumbers, obj, str, type Obj } from './facts-helpers.js';
 import type { LookState } from './facts-train.js';
-import type { CrossTableFact, DecisionFact, NoLongerNeededFact, RefusedFact, RivalFact } from './facts-types.js';
+import type { CrossTableFact, DecisionFact, HiddenPairFact, NoLongerNeededFact, RefusedFact, RivalFact } from './facts-types.js';
 import { readRefused } from './facts-counts.js';
 import { ruleSentence } from './rules.js';
 
@@ -220,6 +220,7 @@ function decisionKind(seed: DecisionSeed, rival: RivalFact | null): string {
 }
 
 function decisionAction(kind: string, reason: string, extras: PairExtras): string {
+  if (kind === 'both-needed') return 'Keep both and fix the tests that fail together, or pick one.';
   if (kind === 'same-fix' || kind === 'opposite') return 'Pick one and close the other.';
   const refused = extras.refused;
   const refusedRule = refused === null ? '' : str(refused.rule);
@@ -238,17 +239,36 @@ function decisionAction(kind: string, reason: string, extras: PairExtras): strin
   return '';
 }
 
+function provenHiddenPair(a: string, b: string, hiddenPairs: readonly HiddenPairFact[]): boolean {
+  return hiddenPairs.some((pair) => {
+    if (!pair.proven) return false;
+    return (pair.a === a && pair.b === b) || (pair.a === b && pair.b === a);
+  });
+}
+
 function decisionFrom(
   seed: DecisionSeed,
   id: string,
   rival: RivalFact | null,
   extras: PairExtras,
+  hiddenPairs: readonly HiddenPairFact[],
 ): DecisionFact | null {
   const pair = rival === null ? pairOf(seed.raw, id) : { a: rival.a, b: rival.b };
   if (pair.a === '' && pair.b === '') return null;
-  const kind = decisionKind(seed, rival);
-  const reason = decisionReason(seed, rival, extras, pair);
+  let kind = decisionKind(seed, rival);
+  let reason = decisionReason(seed, rival, extras, pair);
   const sentence = rival?.sentence || crossText(seed.raw);
+  const cross = parseCells(sentence, pair.a, pair.b);
+  if (
+    kind === 'same-fix' &&
+    cross !== null &&
+    cross.codeATestsB.startsWith('fails') &&
+    cross.codeBTestsA.startsWith('fails') &&
+    provenHiddenPair(pair.a, pair.b, hiddenPairs)
+  ) {
+    kind = 'both-needed';
+    reason = 'They merge without a conflict, each passes alone, and each fails tests of the other. They are not the same change.';
+  }
   return {
     id: id || `${pair.a}+${pair.b}`,
     a: pair.a,
@@ -258,7 +278,7 @@ function decisionFrom(
     kind,
     reason,
     action: decisionAction(kind, reason, extras),
-    cross: parseCells(sentence, pair.a, pair.b),
+    cross,
     seq: seed.seq,
   };
 }
@@ -292,6 +312,7 @@ export function readDecisions(
   rivals: readonly RivalFact[],
   onTrain: ReadonlySet<number>,
   look: LookState,
+  hiddenPairs: readonly HiddenPairFact[],
 ): { decisions: DecisionFact[]; noLongerNeeded: NoLongerNeededFact[] } {
   const rivalMap = new Map(rivals.map((item) => [item.id, item]));
   const extras = pairExtras(entries);
@@ -316,7 +337,7 @@ export function readDecisions(
   const noLongerNeeded: NoLongerNeededFact[] = [];
   for (const [id, seed] of seeds) {
     const found: PairExtras = extras.get(id) ?? { refused: null, branch: '', gateBlame: '' };
-    const decision = decisionFrom(seed, id, rivalMap.get(id) ?? null, found);
+    const decision = decisionFrom(seed, id, rivalMap.get(id) ?? null, found, hiddenPairs);
     if (decision === null) continue;
     const nums = idNumbers(decision.id);
     if (nums.length > 0 && nums.every((number) => onTrain.has(number))) continue;

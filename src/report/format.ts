@@ -45,7 +45,13 @@ export function gapText(facts: Facts): string {
   const gaps = plural(count, 'gap', 'gaps');
   const base = `${count} ${gaps}, ${facts.gapSeconds} seconds in all.`;
   if (count === 0) return base;
-  return `${base} The computer slept through them, and the hours running leave them out.`;
+  const slept = facts.gaps.some((gap) => gap.cause === 'sleep');
+  const stopped = facts.gaps.some((gap) => gap.cause === 'stopped');
+  if (slept && stopped) {
+    return `${base} Some are times the computer slept, some are times the run was not running. The hours running leave them out.`;
+  }
+  if (slept) return `${base} The computer slept through them, and the hours running leave them out.`;
+  return `${base} The run was not running then, and the hours running leave it out.`;
 }
 
 export function formatWhen(at: string): string {

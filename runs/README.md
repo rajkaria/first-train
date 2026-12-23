@@ -22,6 +22,8 @@ The log is right. The report made from it had three mistakes:
 - It asks for 11 decisions. The true number is 10. The other one was about 1651, which was not ready any more since the fourth look at the queue.
 - It does not say why three repaired pairs are not on the last train.
 
+The corrected report still leaves out two things that we found later, after the fastify run: 1741 also failed the types check by itself, and the Dispatcher gave no answer three times. The code says both now.
+
 ### What the night showed that we had to fix
 
 Pull request 1614 was on the train, and it changes a workflow file (`.github/workflows/publish.yml`). Our design says such pull requests never board, because a pushed branch can start its own workflows. The code did not follow the design. No harm was done: GitHub shows only our own checks workflow for the whole night, 99 runs, and the fork has no secrets. Since version 0.1.1 they are left out, and a second guard refuses the push. With that rule the last train would have had 42 pull requests, not 43.
@@ -59,8 +61,9 @@ The second run on fastify, with 0.1.1. It started at 10:09 India time on 23 Dece
 | `report.md`, `report.html` | The report as the run left it |
 | `console-1.txt`, `console-2.txt` | What the terminal showed before the stop and after the restart |
 | `sessions/` | All 9 Tirion repair sessions, compressed |
+| `corrected/` | The report made again from the same log on the afternoon of 23 December, after we fixed the mistakes below |
 
-Nothing in these files was changed. `ledger.jsonl` has the SHA-256 `bafe61a099a606b9fbf2a8b10455d2698f34e87273ff38d540d5a272c7b2c81e`.
+Nothing in the files of the run was changed. `ledger.jsonl` has the SHA-256 `bafe61a099a606b9fbf2a8b10455d2698f34e87273ff38d540d5a272c7b2c81e`.
 
 The last train has 41 pull requests of the 82 that were ready. Unit tests, types, lint and SonarQube all passed. It is pull request 19 on our fork. The run cost $0.71.
 
@@ -85,7 +88,7 @@ After the restart the run went on from its last saved step. No finished push or 
 
 ### What the report got wrong
 
-The log is right. The report made from it has four mistakes:
+The log is right. The report made from it had four mistakes. The code is fixed, and `corrected/` shows the result:
 
 - It says nothing went wrong and that there were no gaps. The run was stopped for 53 minutes, and its 2.71 hours include that time. The Dispatcher also gave no answer in 90 seconds, twice.
 - It says 7275 and 7389 make the same fix and asks for one of them to be closed. They are different changes. A person can keep both and correct the expected number of errors.

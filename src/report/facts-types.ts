@@ -12,7 +12,20 @@ export interface GapFact {
   from: string;
   to: string;
   seconds: number;
+  cause: 'sleep' | 'stopped';
   seq: number;
+}
+
+export interface StopFact {
+  from: string;
+  to: string;
+  seconds: number;
+  seq: number;
+}
+
+export interface NoAnswerFact {
+  role: string;
+  count: number;
 }
 
 export interface QueueFacts {
@@ -191,6 +204,7 @@ export interface Facts {
   hoursRunning: number;
   gaps: GapFact[];
   gapSeconds: number;
+  stops: StopFact[];
   restarts: number;
   restartsSeq: number | null;
   longestSilence: { seconds: number; fromSeq: number; toSeq: number } | null;
@@ -219,6 +233,7 @@ export interface Facts {
   questionsToModels: number;
   errors: ErrorFact[];
   unanswered: UnansweredFact[];
+  noAnswer: NoAnswerFact[];
   words: { headline: string; text: string; from: string; ids?: string[]; hash?: string; why?: string } | null;
   empty: boolean;
 }

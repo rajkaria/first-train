@@ -69,6 +69,8 @@ export interface LookState {
   notReady: { number: number; reason: string }[];
   clashes: ClashFact[];
   seq: number | null;
+  baseSha: string;
+  heads: Record<string, string>;
 }
 
 function itemNumber(item: unknown): number {
@@ -86,7 +88,7 @@ export function readLook(entries: readonly Entry[]): { queue: QueueFacts; look: 
   if (latest === null) {
     return {
       queue: { open: 0, read: 0, ready: 0, clashPairs: 0, clashingCars: 0, seq: null },
-      look: { known: false, readyNumbers: [], notReady: [], clashes: [], seq: null },
+      look: { known: false, readyNumbers: [], notReady: [], clashes: [], seq: null, baseSha: '', heads: {} },
     };
   }
   const look = lookObj(latest);
@@ -117,6 +119,11 @@ export function readLook(entries: readonly Entry[]): { queue: QueueFacts; look: 
   const clashPairs = clashes.length > 0 ? clashes.length : numberFrom(look, ['clashPairs', 'clashes', 'pairs'], ['clashes']);
   const clashingCars =
     endpoints.size > 0 ? endpoints.size : numberFrom(look, ['clashingCars', 'carsClashing'], ['clashing']);
+  const headMap: Record<string, string> = {};
+  for (const [key, value] of Object.entries(heads ?? {})) {
+    const sha = str(value);
+    if (sha !== '') headMap[key] = sha;
+  }
   return {
     queue: {
       open: numberFrom(look, ['open'], []),
@@ -132,6 +139,8 @@ export function readLook(entries: readonly Entry[]): { queue: QueueFacts; look: 
       notReady,
       clashes,
       seq: latest.seq,
+      baseSha: str(latest.baseSha),
+      heads: headMap,
     },
   };
 }

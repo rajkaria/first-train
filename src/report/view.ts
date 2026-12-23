@@ -62,7 +62,7 @@ export function decisionCards(facts: Facts): DecisionView[] {
     aTitle: decision.aTitle,
     bTitle: decision.bTitle,
     rival: decision.kind === 'same-fix' || decision.kind === 'opposite',
-    reason: decisionReasonText(decision.reason),
+    reason: decision.kind === 'both-needed' ? decision.reason : decisionReasonText(decision.reason),
     action: decision.action,
     cross: decision.cross,
   }));
@@ -228,13 +228,33 @@ export function correctionLine(facts: Facts): string {
   return `${named} Code made ${rest} more ${plural(rest, 'correction', 'corrections')}.`;
 }
 
+function stopDurationText(seconds: number): string {
+  if (seconds < 60) return `${seconds} ${plural(seconds, 'second', 'seconds')}`;
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  return `${minutes} ${plural(minutes, 'minute', 'minutes')}`;
+}
+
 export function wrongItems(facts: Facts): WrongItem[] {
   const items: WrongItem[] = [];
+  for (const stop of facts.stops) {
+    items.push({
+      kind: 'stop',
+      text: `The run was stopped for ${stopDurationText(stop.seconds)}, then it was started again.`,
+    });
+  }
   for (const refused of facts.refused) items.push({ kind: 'refused', text: refusedSentence(refused) });
   for (const error of facts.errors) items.push({ kind: 'error', text: errorSentence(error) });
   for (const silent of facts.unanswered) {
     const names = nameList(silent.numbers) || silent.id;
     items.push({ kind: 'sonar', text: `SonarQube did not answer for ${names}. The next round tries again.` });
+  }
+  for (const silent of facts.noAnswer) {
+    const who = roleName(silent.role);
+    const times = silent.count === 1 ? 'once' : `${silent.count} times`;
+    items.push({
+      kind: 'agent',
+      text: `The ${who} did not answer ${times}. Code decided instead.`,
+    });
   }
   return items;
 }
